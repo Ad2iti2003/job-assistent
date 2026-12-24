@@ -1,5 +1,15 @@
 import { useState } from "react";
 
+const ATS_PLATFORMS = new Set(["greenhouse", "lever", "ashby", "smartrecruiters", "workable"]);
+
+const ATS_PLACEHOLDERS = {
+  greenhouse: "e.g. stripe, airbnb, datadog, coinbase",
+  lever: "e.g. cred",
+  ashby: "e.g. linear, ramp",
+  smartrecruiters: "e.g. BoschGroup",
+  workable: "e.g. postman",
+};
+
 export default function JobsSection({
   savedJobs,
   searchResults,
@@ -14,6 +24,9 @@ export default function JobsSection({
 }) {
   const [query, setQuery] = useState("software engineer");
   const [category, setCategory] = useState("all");
+  const [country, setCountry] = useState("india");
+  const [platform, setPlatform] = useState("all");
+  const [board, setBoard] = useState("");
   const [hideApplied, setHideApplied] = useState(true);
   const [trackerFilter, setTrackerFilter] = useState("not_applied");
   const [manual, setManual] = useState({ title: "", company: "", category: "government", url: "" });
@@ -33,7 +46,20 @@ export default function JobsSection({
         <h2>Search Private &amp; Government Jobs</h2>
         <div className="grid-3">
           <label>Role / keyword
-            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="e.g. software engineer, SSC, clerk" />
+            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="e.g. engineer, developer, ssc, clerk" />
+          </label>
+          <label>Country
+            <select value={country} onChange={(e) => setCountry(e.target.value)}>
+              <option value="india">India</option>
+              <option value="all">All Countries</option>
+              <option value="us">United States</option>
+              <option value="uk">United Kingdom</option>
+              <option value="canada">Canada</option>
+              <option value="germany">Germany</option>
+              <option value="singapore">Singapore</option>
+              <option value="australia">Australia</option>
+              <option value="remote">Remote / Worldwide</option>
+            </select>
           </label>
           <label>Category
             <select value={category} onChange={(e) => setCategory(e.target.value)}>
@@ -42,8 +68,26 @@ export default function JobsSection({
               <option value="government">Government</option>
             </select>
           </label>
+          <label>Platform / API
+            <select value={platform} onChange={(e) => setPlatform(e.target.value)}>
+              <option value="all">All Platforms (ATS + Feeds + Govt)</option>
+              <option value="greenhouse">Greenhouse (API)</option>
+              <option value="lever">Lever (API)</option>
+              <option value="ashby">Ashby (API)</option>
+              <option value="smartrecruiters">SmartRecruiters (API)</option>
+              <option value="workable">Workable (API)</option>
+              <option value="remotive">Remotive (API)</option>
+              <option value="arbeitnow">Arbeitnow (API)</option>
+              <option value="indgovtjobs">IndGovtJobs (Govt RSS)</option>
+            </select>
+          </label>
+          {ATS_PLATFORMS.has(platform) && (
+            <label>Company board slug (optional)
+              <input value={board} onChange={(e) => setBoard(e.target.value)} placeholder={ATS_PLACEHOLDERS[platform]} />
+            </label>
+          )}
           <div className="align-end">
-            <button onClick={() => onSearch(query, category)} disabled={!!busy}>Search jobs</button>
+            <button onClick={() => onSearch({ q: query, category, country, platform, board })} disabled={!!busy}>Search jobs</button>
           </div>
         </div>
         <label className="check">

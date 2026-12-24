@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import Chatbot from "./Chatbot.jsx";
 import JobsSection from "./JobsSection.jsx";
 import ProfileSection from "./ProfileSection.jsx";
 
@@ -147,8 +148,9 @@ export default function App() {
     setDocs(data.docs);
   });
 
-  const searchJobs = (q, category) => run("Searching jobs…", async () => {
-    const data = await reqJson(`/api/search-jobs?q=${encodeURIComponent(q)}&category=${encodeURIComponent(category)}`);
+  const searchJobs = ({ q, category, country, platform, board }) => run("Searching jobs…", async () => {
+    const params = new URLSearchParams({ q, category, country, platform, board });
+    const data = await reqJson(`/api/search-jobs?${params.toString()}`);
     setSearchResults(data.jobs || []);
     setPortals(data.portals || []);
     setJobWarnings(data.warnings || []);
@@ -394,6 +396,8 @@ export default function App() {
         {notice && <span className="met">{notice}</span>}
         {error && <span className="missing">{error}</span>}
       </p>
+
+      <Chatbot tab={tab} report={report} resumeFile={resumeFile} url={url} onNavigate={setTab} />
     </main>
   );
 }

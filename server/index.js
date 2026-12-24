@@ -6,6 +6,7 @@ import { extractText } from "unpdf";
 import { analyze, draftAnswers } from "./analyze.js";
 import { fillForm, fillOpenPage, openPage } from "./agent.js";
 import { searchJobs } from "./jobs.js";
+import { chat } from "./llm.js";
 import {
   deleteDoc,
   deleteJob,
@@ -156,12 +157,65 @@ app.get("/api/search-jobs", async (req, res) => {
   try {
     const q = String(req.query.q || "");
     const category = ["all", "private", "government"].includes(req.query.category) ? req.query.category : "all";
-    res.json(await searchJobs(q, category));
+    const country = String(req.query.country || "all");
+    const platform = String(req.query.platform || "all");
+    const board = String(req.query.board || "");
+    res.json(await searchJobs(q, { category, country, platform, board }));
   } catch (err) {
     console.error(err);
     res.status(502).json({ error: err.message });
   }
 });
+
+app.post("/api/chat", route(
+  (b) => Array.isArray(b.messages) && b.messages.length > 0,
+  async (b) => {
+    const profile = loadProfile();
+    const filledKeys = Object.keys(profileToFormValues(profile));
+    const docTypes = Object.keys(listDocs());
+    const jobs = listJobs();
+    const applied = jobs.filter((j) => j.status === "applied").length;
+    const unapplied = jobs.length - applied;
+    const recentJobs = jobs.slice(0, 8).map((j) => `${j.title}${j.company ? ` (${j.company})` : ""} [${j.category}, ${j.status}]`);
+
+    const ctx = b.context && typeof b.context === "object" ? b.context : {};
+    const matchInfo = ctx.matchSummary ? String(ctx.matchSummary).slice(0, 800) : "None analyzed yet.";
+
+    // Privacy-safe snapshot: only field names, doc types, and job summaries (no Aadhaar/DOB/PII values).
+    const system = [
+      "You are the built-in AI assistant for the Job Application Assistant web app.",
+      "Be concise, practical, and friendly (usually under 150 words unless asked for detail).",
+      "The app has 3 tabs:",
+      "1. Match & Apply: Upload resume (PDF/DOCX/TXT), paste JD, compute Match %, draft approved answers, open URL / fill open page / optional auto-submit.",
+      "2. My Profile & Docs: Save personal info, present & permanent address, Class 10/12/Graduation details, links, and local Document Vault (resume, photo, signature, Aadhaar, marksheets).",
+      "3. Find & Track Jobs: Filter by country & category (Private/Government) using Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Remotive, Arbeitnow, IndGovtJobs RSS, plus SarkariMap and official UPSC/SSC/Railway/PSU links; track Applied vs Not applied.",
+      "Safety rules: Never ask for passwords, OTPs, or full Aadhaar numbers. Never claim you can bypass CAPTCHAs, logins, or payment gates.",
+      "",
+      "Current app state:",
+      `- Active tab: ${String(ctx.tab || "apply").slice(0, 30)}`,
+      `- Resume uploaded in matcher: ${ctx.resumeFile ? String(ctx.resumeFile).slice(0, 80) : "No"}`,
+      `- Current form URL: ${ctx.url ? String(ctx.url).slice(0, 120) : "None"}`,
+      `- Saved profile field names (${filledKeys.length}): ${filledKeys.join(", ") || "none yet"}`,
+      `- Saved document types (${docTypes.length}): ${docTypes.join(", ") || "none yet"}`,
+      `- Job tracker: ${unapplied} unapplied, ${applied} applied. Recent: ${recentJobs.join("; ") || "none"}`,
+      `- Latest match result: ${matchInfo}`,
+    ].join("\n");
+
+    const history = b.messages
+      .slice(-8)
+      .filter((m) => (m?.role === "user" || m?.role === "assistant") && typeof m.content === "string" && m.content.trim())
+      .map((m) => ({ role: m.role, content: m.content.trim().slice(0, 1500) }));
+
+    if (history.length === 0) {
+      throw new Error("Type a message first.");
+    }
+
+    const message = await chat({
+      messages: [{ role: "system", content: system }, ...history],
+    });
+    return { reply: (message.content || "").trim() || "I couldn't generate a reply. Try again." };
+  }
+));
 
 const mergeFormValues = (extraValues) => ({
   ...profileToFormValues(loadProfile()),
