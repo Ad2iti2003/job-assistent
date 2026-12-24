@@ -21,6 +21,9 @@ button:disabled { opacity: .5; cursor: default; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .banner { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 8px; background: #eff6ff; border: 1px solid #bfdbfe; }
 .docs-list, .jobs-list { display: flex; flex-direction: column; gap: 8px; }
+.company-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; max-height: 520px; overflow-y: auto; padding-right: 4px; }
+.badge-group { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.badge.priority { background: #eff6ff; color: #1d4ed8; }
 .doc-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding: 10px; border: 1px solid #e5e7eb; border-radius: 8px; }
 .job-card { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid #e5e7eb; border-radius: 8px; }
 .job-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }

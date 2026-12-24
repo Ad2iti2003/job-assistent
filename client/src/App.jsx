@@ -53,6 +53,8 @@ export default function App() {
   const [profile, setProfile] = useState(EMPTY_PROFILE);
   const [docs, setDocs] = useState({});
   const [savedJobs, setSavedJobs] = useState([]);
+  const [companies, setCompanies] = useState([]);
+  const [companyCategories, setCompanyCategories] = useState([]);
   const [searchResults, setSearchResults] = useState([]);
   const [portals, setPortals] = useState([]);
   const [jobWarnings, setJobWarnings] = useState([]);
@@ -91,10 +93,13 @@ export default function App() {
       reqJson("/api/profile").catch(() => null),
       reqJson("/api/docs").catch(() => null),
       reqJson("/api/jobs").catch(() => null),
-    ]).then(([p, d, j]) => {
+      reqJson("/api/companies").catch(() => null),
+    ]).then(([p, d, j, c]) => {
       if (p?.profile) setProfile(p.profile);
       if (d?.docs) setDocs(d.docs);
       if (j?.jobs) setSavedJobs(j.jobs);
+      if (c?.companies) setCompanies(c.companies);
+      if (c?.categories) setCompanyCategories(c.categories);
     });
   }, []);
 
@@ -148,11 +153,12 @@ export default function App() {
     setDocs(data.docs);
   });
 
-  const searchJobs = ({ q, category, country, platform, board, experienceLevel, experienceYears }) => run("Searching jobs…", async () => {
+  const searchJobs = ({ q, category, country, city, platform, board, experienceLevel, experienceYears }) => run("Searching jobs…", async () => {
     const params = new URLSearchParams({
       q,
       category,
       country,
+      city: city || "",
       platform,
       board,
       experienceLevel: experienceLevel || "any",
@@ -268,6 +274,8 @@ export default function App() {
       {tab === "jobs" && (
         <JobsSection
           profileCareer={profile.career}
+          companies={companies}
+          companyCategories={companyCategories}
           savedJobs={savedJobs}
           searchResults={searchResults}
           portals={portals}

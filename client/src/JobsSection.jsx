@@ -3,15 +3,19 @@ import { useState } from "react";
 const ATS_PLATFORMS = new Set(["greenhouse", "lever", "ashby", "smartrecruiters", "workable"]);
 
 const ATS_PLACEHOLDERS = {
-  greenhouse: "e.g. stripe, airbnb, datadog, coinbase",
-  lever: "e.g. cred",
-  ashby: "e.g. linear, ramp",
-  smartrecruiters: "e.g. BoschGroup",
+  greenhouse: "e.g. razorpaysoftwareprivatelimited, groww, stripe",
+  lever: "e.g. meesho, cred, paytm",
+  ashby: "e.g. snowflake, linear",
+  smartrecruiters: "e.g. BoschGroup, Freshworks, ServiceNow",
   workable: "e.g. postman",
 };
 
+const CITIES = ["Bengaluru", "Hyderabad", "Pune", "Chennai", "Gurugram", "Noida", "Mumbai", "Kolkata"];
+
 export default function JobsSection({
   profileCareer,
+  companies = [],
+  companyCategories = [],
   savedJobs,
   searchResults,
   portals,
@@ -26,6 +30,7 @@ export default function JobsSection({
   const [query, setQuery] = useState("software engineer");
   const [category, setCategory] = useState("all");
   const [country, setCountry] = useState("india");
+  const [city, setCity] = useState("");
   const [experienceLevel, setExperienceLevel] = useState(profileCareer?.experienceLevel || "any");
   const [experienceYears, setExperienceYears] = useState(profileCareer?.experienceYears || "");
   const [platform, setPlatform] = useState("all");
@@ -34,8 +39,44 @@ export default function JobsSection({
   const [trackerFilter, setTrackerFilter] = useState("not_applied");
   const [manual, setManual] = useState({ title: "", company: "", category: "government", url: "" });
 
+  const [companyQuery, setCompanyQuery] = useState("");
+  const [companyCat, setCompanyCat] = useState("priority");
+  const [onlyLiveApi, setOnlyLiveApi] = useState(false);
+
   const visibleResults = searchResults.filter((j) => !hideApplied || j.status !== "applied");
   const visibleTracked = savedJobs.filter((j) => trackerFilter === "all" || j.status === trackerFilter);
+
+  const cq = companyQuery.trim().toLowerCase();
+  const visibleCompanies = companies.filter((c) => {
+    if (companyCat === "priority" && !c.priority) return false;
+    if (companyCat !== "all" && companyCat !== "priority" && c.category !== companyCat) return false;
+    if (onlyLiveApi && !c.ats) return false;
+    if (cq && !`${c.name} ${c.role}`.toLowerCase().includes(cq)) return false;
+    return true;
+  });
+
+  const liveApiCount = companies.filter((c) => c.ats).length;
+
+  const searchCompanyAts = (c) => {
+    setCategory("private");
+    setPlatform(c.ats.platform);
+    setBoard(c.ats.board);
+    setQuery("");
+    onSearch({ q: "", category: "private", country, city, platform: c.ats.platform, board: c.ats.board, experienceLevel, experienceYears });
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const linkedinFor = (c) => {
+    const expParam = experienceLevel === "fresher" ? "&f_E=2" : experienceLevel === "experienced" ? "&f_E=3" : "";
+    const loc = encodeURIComponent(city || (country === "india" || country === "all" ? "India" : country));
+    return `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(`${c.name} ${c.role}`)}&location=${loc}${expParam}`;
+  };
+
+  const naukriFor = (c) => {
+    const slug = encodeURIComponent(`${c.name} ${c.role}`.toLowerCase().replace(/[^a-z0-9]+/g, "-"));
+    const expParam = experienceLevel === "fresher" ? "?experience=0" : experienceLevel === "experienced" && Number(experienceYears) > 0 ? `?experience=${Math.floor(Number(experienceYears))}` : "";
+    return `https://www.naukri.com/${slug}-jobs${expParam}`;
+  };
 
   const addManual = () => {
     if (!manual.title.trim()) return;
@@ -62,6 +103,12 @@ export default function JobsSection({
               <option value="singapore">Singapore</option>
               <option value="australia">Australia</option>
               <option value="remote">Remote / Worldwide</option>
+            </select>
+          </label>
+          <label>City (optional)
+            <select value={city} onChange={(e) => setCity(e.target.value)}>
+              <option value="">Any city</option>
+              {CITIES.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
           </label>
           <label>Category
@@ -113,7 +160,7 @@ export default function JobsSection({
             </label>
           )}
           <div className="align-end">
-            <button onClick={() => onSearch({ q: query, category, country, platform, board, experienceLevel, experienceYears })} disabled={!!busy}>Search jobs</button>
+            <button onClick={() => onSearch({ q: query, category, country, city, platform, board, experienceLevel, experienceYears })} disabled={!!busy}>Search jobs</button>
           </div>
         </div>
         <label className="check">
@@ -163,6 +210,55 @@ export default function JobsSection({
             ))}
           </div>
         )}
+      </section>
+
+      <section>
+        <h2>Target Companies ({companies.length}) — {liveApiCount} with Live ATS API</h2>
+        <small className="hint">
+          Companies marked <strong>Live API</strong> pull open jobs directly from Greenhouse, Lever, Ashby, or SmartRecruiters right inside this app. Big companies using proprietary portals (Workday / Oracle / custom career sites) open directly on their official careers page, LinkedIn, or Naukri pre-filled for your role &amp; experience.
+        </small>
+        <div className="grid-3">
+          <label>Find company or role
+            <input value={companyQuery} onChange={(e) => setCompanyQuery(e.target.value)} placeholder="e.g. Razorpay, Google, Data Scientist" />
+          </label>
+          <label>Group
+            <select value={companyCat} onChange={(e) => setCompanyCat(e.target.value)}>
+              <option value="priority">Top 20 Priority Shortlist</option>
+              <option value="all">All 100 Companies</option>
+              {companyCategories.map((cat) => (
+                <option key={cat.id} value={cat.id}>{cat.label}</option>
+              ))}
+            </select>
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={onlyLiveApi} onChange={(e) => setOnlyLiveApi(e.target.checked)} />
+            Live API only ({liveApiCount})
+          </label>
+        </div>
+        <div className="company-grid">
+          {visibleCompanies.map((c) => (
+            <div key={c.rank} className="job-card">
+              <div className="job-head">
+                <div>
+                  <strong>#{c.rank} {c.name}</strong>
+                  <div className="hint">{c.role}</div>
+                </div>
+                <div className="badge-group">
+                  {c.priority && <span className="badge priority">Top 20</span>}
+                  {c.ats && <span className="badge met">Live API</span>}
+                </div>
+              </div>
+              <div className="actions">
+                {c.ats && (
+                  <button disabled={!!busy} onClick={() => searchCompanyAts(c)}>Fetch Live Jobs</button>
+                )}
+                <a href={c.careerUrl} target="_blank" rel="noreferrer" className="btn-link">Careers</a>
+                <a href={linkedinFor(c)} target="_blank" rel="noreferrer" className="btn-link">LinkedIn</a>
+                <a href={naukriFor(c)} target="_blank" rel="noreferrer" className="btn-link">Naukri</a>
+              </div>
+            </div>
+          ))}
+        </div>
       </section>
 
       <section>

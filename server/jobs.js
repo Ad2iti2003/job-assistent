@@ -6,10 +6,10 @@
 import { listJobs } from "./store.js";
 
 const DEFAULT_BOARDS = {
-  greenhouse: ["stripe", "airbnb", "datadog", "coinbase"],
-  lever: ["cred"],
-  ashby: ["linear"],
-  smartrecruiters: ["BoschGroup"],
+  greenhouse: ["razorpaysoftwareprivatelimited", "groww", "stripe", "mongodb", "elastic", "databricks", "cloudflare", "gleanwork", "commvault"],
+  lever: ["meesho", "cred", "paytm"],
+  ashby: ["snowflake", "linear"],
+  smartrecruiters: ["BoschGroup", "Freshworks", "ServiceNow"],
   workable: ["postman"],
 };
 
@@ -115,9 +115,18 @@ function portalLinks(query, country = "all", { experienceLevel = "any", experien
   if (country === "india" || country === "all") {
     priv.push(
       { category: "private", name: "Naukri", url: `https://www.naukri.com/${slug}-jobs${naukriExp}` },
+      { category: "private", name: "Instahyre", url: "https://www.instahyre.com/" },
+      { category: "private", name: "Wellfound", url: "https://wellfound.com/jobs" },
+      { category: "private", name: "Unstop", url: "https://unstop.com/jobs" },
+      { category: "private", name: "Talentd", url: "https://www.talentd.in/jobs" },
       { category: "private", name: "Internshala", url: "https://internshala.com/jobs/" },
     );
   }
+  priv.push(
+    { category: "private", name: "Google Careers", url: "https://www.google.com/about/careers/applications/" },
+    { category: "private", name: "Microsoft Careers", url: "https://careers.microsoft.com/" },
+    { category: "private", name: "Amazon Careers", url: "https://www.amazon.jobs/" },
+  );
   return [...govt, ...priv];
 }
 
@@ -293,9 +302,10 @@ const ATS_FETCHERS = {
 
 export async function searchJobs(
   rawQuery = "",
-  { category = "all", country = "all", platform = "all", board = "", experienceLevel = "any", experienceYears = "" } = {}
+  { category = "all", country = "all", city = "", platform = "all", board = "", experienceLevel = "any", experienceYears = "" } = {}
 ) {
   const query = rawQuery.trim();
+  const cityLower = city.trim().toLowerCase();
   const qWords = query.toLowerCase().split(/\s+/).filter(Boolean);
   const countryKey = Object.hasOwn(COUNTRY_PATTERNS, country) ? country : "all";
   const countryRe = COUNTRY_PATTERNS[countryKey];
@@ -393,11 +403,20 @@ export async function searchJobs(
     else warnings.push(`${tasks[i].label} unavailable (${res.reason?.message || "timeout"}).`);
   });
 
-  // Keyword, experience, and country filtering (keep matching government notifications generous so Indian govt titles surface easily).
+  // Keyword, city, experience, and country filtering (keep matching government notifications generous so Indian govt titles surface easily).
+  const cityAliases = cityLower === "bengaluru" || cityLower === "bangalore"
+    ? ["bengaluru", "bangalore"]
+    : cityLower === "gurugram" || cityLower === "gurgaon"
+      ? ["gurugram", "gurgaon"]
+      : cityLower ? [cityLower] : [];
+
   const filtered = rawResults.filter((job) => {
     const haystack = `${job.title} ${job.company} ${job.location} ${job.description}`.toLowerCase();
     if (qWords.length > 0 && !qWords.some((w) => haystack.includes(w))) return false;
     if (job.category !== "government" && !matchesExperience(job, experienceLevel, experienceYears)) return false;
+    if (cityAliases.length > 0 && job.category !== "government") {
+      if (!cityAliases.some((c) => `${job.location} ${job.title}`.toLowerCase().includes(c))) return false;
+    }
     if (countryRe) {
       if (job.category === "government" && countryKey === "india") return true;
       if (!countryRe.test(`${job.location} ${job.title}`)) return false;

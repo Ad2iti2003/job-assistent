@@ -5,6 +5,7 @@ import mammoth from "mammoth";
 import { extractText } from "unpdf";
 import { analyze, draftAnswers } from "./analyze.js";
 import { fillForm, fillOpenPage, openPage } from "./agent.js";
+import { COMPANY_CATEGORIES, TARGET_COMPANIES } from "./companies.js";
 import { searchJobs } from "./jobs.js";
 import { chat } from "./llm.js";
 import {
@@ -153,16 +154,21 @@ app.delete("/api/jobs/:id", (req, res) => {
   res.json({ jobs: listJobs() });
 });
 
+app.get("/api/companies", (req, res) => {
+  res.json({ companies: TARGET_COMPANIES, categories: COMPANY_CATEGORIES });
+});
+
 app.get("/api/search-jobs", async (req, res) => {
   try {
     const q = String(req.query.q || "");
     const category = ["all", "private", "government"].includes(req.query.category) ? req.query.category : "all";
     const country = String(req.query.country || "all");
+    const city = String(req.query.city || "");
     const platform = String(req.query.platform || "all");
     const board = String(req.query.board || "");
     const experienceLevel = ["any", "fresher", "experienced"].includes(req.query.experienceLevel) ? req.query.experienceLevel : "any";
     const experienceYears = String(req.query.experienceYears || "");
-    res.json(await searchJobs(q, { category, country, platform, board, experienceLevel, experienceYears }));
+    res.json(await searchJobs(q, { category, country, city, platform, board, experienceLevel, experienceYears }));
   } catch (err) {
     console.error(err);
     res.status(502).json({ error: err.message });
