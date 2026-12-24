@@ -32,7 +32,7 @@ const EMPTY_PROFILE = {
     class12: { school: "", board: "", year: "", percentage: "" },
     graduation: { degree: "", major: "", school: "", university: "", startMonth: "", startYear: "", endMonth: "", endYear: "", percentage: "" },
   },
-  career: { title: "", currentCompany: "", experienceYears: "", skills: "", summary: "", link1: "", linkedin: "", github: "", portfolio: "" },
+  career: { experienceLevel: "fresher", title: "", currentCompany: "", experienceYears: "0", skills: "", summary: "", link1: "", linkedin: "", github: "", portfolio: "" },
 };
 
 function countSavedFields(profile) {
@@ -148,8 +148,16 @@ export default function App() {
     setDocs(data.docs);
   });
 
-  const searchJobs = ({ q, category, country, platform, board }) => run("Searching jobs…", async () => {
-    const params = new URLSearchParams({ q, category, country, platform, board });
+  const searchJobs = ({ q, category, country, platform, board, experienceLevel, experienceYears }) => run("Searching jobs…", async () => {
+    const params = new URLSearchParams({
+      q,
+      category,
+      country,
+      platform,
+      board,
+      experienceLevel: experienceLevel || "any",
+      experienceYears: experienceYears || "",
+    });
     const data = await reqJson(`/api/search-jobs?${params.toString()}`);
     setSearchResults(data.jobs || []);
     setPortals(data.portals || []);
@@ -259,6 +267,7 @@ export default function App() {
 
       {tab === "jobs" && (
         <JobsSection
+          profileCareer={profile.career}
           savedJobs={savedJobs}
           searchResults={searchResults}
           portals={portals}

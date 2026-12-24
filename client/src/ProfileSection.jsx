@@ -119,9 +119,33 @@ export default function ProfileSection({ profile, setProfile, docs, busy, onSave
       <section>
         <h2>Career &amp; Links</h2>
         <div className="grid-2">
+          <label>
+            <span>Experience Level</span>
+            <select
+              value={car.experienceLevel || "fresher"}
+              onChange={(e) => {
+                const level = e.target.value;
+                setSection("career", {
+                  experienceLevel: level,
+                  experienceYears: level === "fresher" ? "0" : (car.experienceYears === "0" ? "" : car.experienceYears),
+                });
+              }}
+            >
+              <option value="fresher">Fresher (0 years)</option>
+              <option value="experienced">Experienced</option>
+            </select>
+          </label>
+          {car.experienceLevel === "experienced" && (
+            <Field
+              label="How many years of experience?"
+              type="number"
+              value={car.experienceYears}
+              onChange={(v) => setSection("career", { experienceYears: v })}
+              placeholder="e.g. 2"
+            />
+          )}
           <Field label="Title / Role" value={car.title} onChange={(v) => setSection("career", { title: v })} placeholder="Software Engineer" />
           <Field label="Current Company (if any)" value={car.currentCompany} onChange={(v) => setSection("career", { currentCompany: v })} />
-          <Field label="Experience (years)" value={car.experienceYears} onChange={(v) => setSection("career", { experienceYears: v })} placeholder="0" />
           <Field label="Link 1 (Primary)" value={car.link1} onChange={(v) => setSection("career", { link1: v })} placeholder="https://linkedin.com/in/..." />
           <Field label="LinkedIn" value={car.linkedin} onChange={(v) => setSection("career", { linkedin: v })} />
           <Field label="GitHub" value={car.github} onChange={(v) => setSection("career", { github: v })} />

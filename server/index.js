@@ -160,7 +160,9 @@ app.get("/api/search-jobs", async (req, res) => {
     const country = String(req.query.country || "all");
     const platform = String(req.query.platform || "all");
     const board = String(req.query.board || "");
-    res.json(await searchJobs(q, { category, country, platform, board }));
+    const experienceLevel = ["any", "fresher", "experienced"].includes(req.query.experienceLevel) ? req.query.experienceLevel : "any";
+    const experienceYears = String(req.query.experienceYears || "");
+    res.json(await searchJobs(q, { category, country, platform, board, experienceLevel, experienceYears }));
   } catch (err) {
     console.error(err);
     res.status(502).json({ error: err.message });

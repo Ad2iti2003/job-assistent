@@ -11,6 +11,7 @@ const ATS_PLACEHOLDERS = {
 };
 
 export default function JobsSection({
+  profileCareer,
   savedJobs,
   searchResults,
   portals,
@@ -25,6 +26,8 @@ export default function JobsSection({
   const [query, setQuery] = useState("software engineer");
   const [category, setCategory] = useState("all");
   const [country, setCountry] = useState("india");
+  const [experienceLevel, setExperienceLevel] = useState(profileCareer?.experienceLevel || "any");
+  const [experienceYears, setExperienceYears] = useState(profileCareer?.experienceYears || "");
   const [platform, setPlatform] = useState("all");
   const [board, setBoard] = useState("");
   const [hideApplied, setHideApplied] = useState(true);
@@ -68,6 +71,25 @@ export default function JobsSection({
               <option value="government">Government</option>
             </select>
           </label>
+          <label>Experience
+            <select value={experienceLevel} onChange={(e) => setExperienceLevel(e.target.value)}>
+              <option value="any">Any experience</option>
+              <option value="fresher">Fresher (0 years)</option>
+              <option value="experienced">Experienced</option>
+            </select>
+          </label>
+          {experienceLevel === "experienced" && (
+            <label>How many years?
+              <input
+                type="number"
+                min="0"
+                step="0.5"
+                value={experienceYears}
+                onChange={(e) => setExperienceYears(e.target.value)}
+                placeholder="e.g. 2"
+              />
+            </label>
+          )}
           <label>Platform / API
             <select value={platform} onChange={(e) => setPlatform(e.target.value)}>
               <option value="all">All Platforms (ATS + Feeds + Govt)</option>
@@ -79,6 +101,10 @@ export default function JobsSection({
               <option value="remotive">Remotive (API)</option>
               <option value="arbeitnow">Arbeitnow (API)</option>
               <option value="indgovtjobs">IndGovtJobs (Govt RSS)</option>
+              <option value="sarkarimap">SarkariMap (Govt RSS)</option>
+              <option value="twitter">X / Twitter (API token optional)</option>
+              <option value="linkedin">LinkedIn (filtered link)</option>
+              <option value="naukri">Naukri (filtered link)</option>
             </select>
           </label>
           {ATS_PLATFORMS.has(platform) && (
@@ -87,7 +113,7 @@ export default function JobsSection({
             </label>
           )}
           <div className="align-end">
-            <button onClick={() => onSearch({ q: query, category, country, platform, board })} disabled={!!busy}>Search jobs</button>
+            <button onClick={() => onSearch({ q: query, category, country, platform, board, experienceLevel, experienceYears })} disabled={!!busy}>Search jobs</button>
           </div>
         </div>
         <label className="check">

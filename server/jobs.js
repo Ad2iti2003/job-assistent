@@ -40,6 +40,7 @@ const COUNTRY_LABELS = {
 function decodeHtml(str = "") {
   return str
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
@@ -50,10 +51,28 @@ function decodeHtml(str = "") {
     .trim();
 }
 
-function portalLinks(query, country = "all") {
-  const q = encodeURIComponent(query || "software engineer");
+function portalLinks(query, country = "all", { experienceLevel = "any", experienceYears = "" } = {}) {
+  const baseQ = query || "software engineer";
+  const expNum = Math.max(0, Math.floor(Number(experienceYears) || 0));
+  const expPhrase = experienceLevel === "fresher"
+    ? " fresher entry level"
+    : experienceLevel === "experienced" && expNum > 0
+      ? ` ${expNum} years experience`
+      : "";
+  const q = encodeURIComponent(baseQ + (experienceLevel === "fresher" ? " fresher" : ""));
+  const xQuery = encodeURIComponent(`${baseQ}${expPhrase} hiring job ${COUNTRY_LABELS[country] || ""}`.trim());
   const loc = encodeURIComponent(COUNTRY_LABELS[country] || "India");
-  const slug = encodeURIComponent((query || "software engineer").toLowerCase().replace(/\s+/g, "-"));
+  const slug = encodeURIComponent(baseQ.toLowerCase().replace(/\s+/g, "-"));
+  const linkedinExp = experienceLevel === "fresher"
+    ? "&f_E=2"
+    : experienceLevel === "experienced"
+      ? (expNum <= 2 ? "&f_E=3" : "&f_E=4")
+      : "";
+  const naukriExp = experienceLevel === "fresher"
+    ? "?experience=0"
+    : experienceLevel === "experienced" && expNum > 0
+      ? `?experience=${expNum}`
+      : "";
 
   const govt = [];
   if (country === "all" || country === "india") {
@@ -89,16 +108,73 @@ function portalLinks(query, country = "all") {
   }
 
   const priv = [
-    { category: "private", name: "LinkedIn Jobs", url: `https://www.linkedin.com/jobs/search/?keywords=${q}&location=${loc}` },
+    { category: "private", name: "LinkedIn Jobs", url: `https://www.linkedin.com/jobs/search/?keywords=${q}&location=${loc}${linkedinExp}` },
+    { category: "private", name: "X / Twitter Jobs", url: `https://x.com/search?q=${xQuery}&f=live` },
     { category: "private", name: "Indeed", url: `https://${country === "india" || country === "all" ? "in." : ""}indeed.com/jobs?q=${q}&l=${loc}` },
   ];
   if (country === "india" || country === "all") {
     priv.push(
-      { category: "private", name: "Naukri", url: `https://www.naukri.com/${slug}-jobs` },
+      { category: "private", name: "Naukri", url: `https://www.naukri.com/${slug}-jobs${naukriExp}` },
       { category: "private", name: "Internshala", url: "https://internshala.com/jobs/" },
     );
   }
   return [...govt, ...priv];
+}
+
+async function fetchXJobs(query, countryKey, experienceLevel, experienceYears) {
+  const token = process.env.X_BEARER_TOKEN;
+  if (!token) {
+    throw Object.assign(new Error("X_BEARER_TOKEN not set in server/.env"), { skipped: true });
+  }
+  const locWord = countryKey === "all" || countryKey === "remote" ? "" : COUNTRY_LABELS[countryKey];
+  const expWord = experienceLevel === "fresher"
+    ? "fresher OR \"entry level\""
+    : experienceLevel === "experienced" && Number(experienceYears) > 0
+      ? `"${Math.floor(Number(experienceYears))} years"`
+      : "";
+  const q = [query || "software engineer", "(hiring OR \"apply now\" OR job)", locWord, expWord, "-is:retweet", "lang:en"]
+    .filter(Boolean).join(" ");
+  const url = `https://api.x.com/2/tweets/search/recent?query=${encodeURIComponent(q)}&max_results=20&tweet.fields=created_at`;
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(8_000),
+  });
+  if (!res.ok) throw new Error(`X API HTTP ${res.status}`);
+  const data = await res.json();
+  return (data.data || []).map((t) => ({
+    title: t.text.split("\n")[0].slice(0, 110),
+    company: "X / Twitter post",
+    location: locWord || "Global",
+    category: "private",
+    source: "X / Twitter API",
+    url: `https://x.com/i/web/status/${t.id}`,
+    postedAt: t.created_at || "",
+    description: t.text.replace(/\s+/g, " ").trim().slice(0, 260),
+  }));
+}
+
+function matchesExperience(job, experienceLevel, experienceYears) {
+  if (!experienceLevel || experienceLevel === "any") return true;
+  const title = (job.title || "").toLowerCase();
+  const text = `${job.title} ${job.description || ""}`.toLowerCase();
+
+  if (experienceLevel === "fresher") {
+    if (/\b(senior|sr\.?|staff|principal|lead|architect|director|manager|head of|vp|chief)\b/i.test(title)) {
+      return false;
+    }
+    const yearMatches = [...text.matchAll(/\b(\d{1,2})\s*\+?\s*(?:-\s*\d{1,2}\s*)?(?:years?|yrs?)\b/gi)];
+    if (yearMatches.some((m) => Number(m[1]) >= 2)) return false;
+    return true;
+  }
+
+  if (experienceLevel === "experienced") {
+    const yrs = Number(experienceYears);
+    if (!Number.isFinite(yrs) || yrs <= 0) return true;
+    const minReq = [...text.matchAll(/\b(\d{1,2})\s*\+?\s*(?:years?|yrs?)\b/gi)].map((m) => Number(m[1]));
+    if (minReq.length > 0 && Math.min(...minReq) > yrs + 2) return false;
+    return true;
+  }
+  return true;
 }
 
 async function fetchJson(url) {
@@ -183,9 +259,9 @@ async function fetchWorkable(board) {
   }));
 }
 
-async function fetchIndGovtJobs() {
-  const xml = await fetchText("https://www.indgovtjobs.in/feeds/posts/default?alt=rss");
-  const items = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/gi)].slice(0, 40);
+async function fetchRssFeed(url, sourceLabel, limit = 40) {
+  const xml = await fetchText(url);
+  const items = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/gi)].slice(0, limit);
   const tag = (block, name) => block.match(new RegExp(`<${name}[^>]*>([\\s\\S]*?)</${name}>`, "i"))?.[1] || "";
   return items.map((m) => {
     const block = m[1];
@@ -194,15 +270,18 @@ async function fetchIndGovtJobs() {
     return {
       title: decodeHtml(tag(block, "title")),
       company: "Govt Notification",
-      location: cats.find((c) => /jobs$/i.test(c) && !/engineer|officer|assistant|technical|university/i.test(c)) || "India",
+      location: cats.find((c) => /jobs$/i.test(c) && !/engineer|officer|assistant|technical|university|latest/i.test(c)) || "India",
       category: "government",
-      source: "IndGovtJobs (RSS)",
+      source: sourceLabel,
       url: decodeHtml(tag(block, "link")),
       postedAt: pubDate ? new Date(pubDate).toISOString() : "",
       description: decodeHtml(tag(block, "description")).slice(0, 260),
     };
   }).filter((j) => j.title && j.url);
 }
+
+const fetchIndGovtJobs = () => fetchRssFeed("https://www.indgovtjobs.in/feeds/posts/default?alt=rss", "IndGovtJobs (RSS)");
+const fetchSarkariMap = () => fetchRssFeed("https://sarkarimap.com/feed/", "SarkariMap (RSS)");
 
 const ATS_FETCHERS = {
   greenhouse: fetchGreenhouse,
@@ -212,7 +291,10 @@ const ATS_FETCHERS = {
   workable: fetchWorkable,
 };
 
-export async function searchJobs(rawQuery = "", { category = "all", country = "all", platform = "all", board = "" } = {}) {
+export async function searchJobs(
+  rawQuery = "",
+  { category = "all", country = "all", platform = "all", board = "", experienceLevel = "any", experienceYears = "" } = {}
+) {
   const query = rawQuery.trim();
   const qWords = query.toLowerCase().split(/\s+/).filter(Boolean);
   const countryKey = Object.hasOwn(COUNTRY_PATTERNS, country) ? country : "all";
@@ -269,11 +351,35 @@ export async function searchJobs(rawQuery = "", { category = "all", country = "a
           }))),
       });
     }
+
+    if (platform === "twitter") {
+      tasks.push({
+        label: "X / Twitter API",
+        promise: fetchXJobs(query, countryKey, experienceLevel, experienceYears),
+      });
+    } else if (platform === "all" && process.env.X_BEARER_TOKEN) {
+      tasks.push({
+        label: "X / Twitter API",
+        promise: fetchXJobs(query, countryKey, experienceLevel, experienceYears),
+      });
+    }
+
+    if (platform === "linkedin") {
+      warnings.push("LinkedIn does not offer an open public job-search API for individual developers (partner approval is required). Use the pre-filtered LinkedIn Jobs link below.");
+    }
+    if (platform === "naukri") {
+      warnings.push("Naukri does not offer an open public job-search API for individual developers (employer/partner access is required). Use the pre-filtered Naukri link below.");
+    }
   }
 
-  if (wantGovt && (platform === "all" || platform === "indgovtjobs")) {
+  if (wantGovt && (platform === "all" || platform === "indgovtjobs" || platform === "sarkarimap")) {
     if (countryKey === "all" || countryKey === "india") {
-      tasks.push({ label: "IndGovtJobs", promise: fetchIndGovtJobs() });
+      if (platform === "all" || platform === "indgovtjobs") {
+        tasks.push({ label: "IndGovtJobs", promise: fetchIndGovtJobs() });
+      }
+      if (platform === "all" || platform === "sarkarimap") {
+        tasks.push({ label: "SarkariMap", promise: fetchSarkariMap() });
+      }
     } else if (category === "government") {
       warnings.push("IndGovtJobs, SarkariMap, UPSC, SSC, Railway, and PSU feeds are India-only; official links for your selected country are shown below.");
     }
@@ -283,13 +389,15 @@ export async function searchJobs(rawQuery = "", { category = "all", country = "a
   const rawResults = [];
   settled.forEach((res, i) => {
     if (res.status === "fulfilled") rawResults.push(...res.value);
+    else if (res.reason?.skipped) warnings.push("Live X / Twitter API search requires X_BEARER_TOKEN in server/.env (from developer.x.com). Use the pre-filled X / Twitter Jobs link below.");
     else warnings.push(`${tasks[i].label} unavailable (${res.reason?.message || "timeout"}).`);
   });
 
-  // Keyword + country filtering (keep matching government notifications generous so Indian govt titles surface easily).
+  // Keyword, experience, and country filtering (keep matching government notifications generous so Indian govt titles surface easily).
   const filtered = rawResults.filter((job) => {
     const haystack = `${job.title} ${job.company} ${job.location} ${job.description}`.toLowerCase();
     if (qWords.length > 0 && !qWords.some((w) => haystack.includes(w))) return false;
+    if (job.category !== "government" && !matchesExperience(job, experienceLevel, experienceYears)) return false;
     if (countryRe) {
       if (job.category === "government" && countryKey === "india") return true;
       if (!countryRe.test(`${job.location} ${job.title}`)) return false;
@@ -308,10 +416,7 @@ export async function searchJobs(rawQuery = "", { category = "all", country = "a
     };
   });
 
-  if (wantGovt && (countryKey === "all" || countryKey === "india")) {
-    warnings.push("SarkariMap has no official public JSON API, so it is included as a portal link below alongside official UPSC, SSC, Railway, and PSU pages for verification.");
-  }
-
-  const portals = portalLinks(query, countryKey).filter((p) => category === "all" || p.category === category);
+  const portals = portalLinks(query, countryKey, { experienceLevel, experienceYears })
+    .filter((p) => category === "all" || p.category === category);
   return { jobs: enriched, portals, warnings };
 }
