@@ -7,17 +7,32 @@ export async function chat(body) {
   } = process.env;
   if (!LLM_API_KEY) throw new Error("LLM_API_KEY is missing in server/.env");
 
-  const res = await fetch(`${LLM_BASE_URL}/chat/completions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${LLM_API_KEY}` },
-    body: JSON.stringify({ model: LLM_MODEL, temperature: 0.2, ...body }),
-    signal: AbortSignal.timeout(60_000),
-  });
-  if (!res.ok) {
-    console.error(res.status, await res.text());
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const res = await fetch(`${LLM_BASE_URL}/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${LLM_API_KEY}` },
+      body: JSON.stringify({ model: LLM_MODEL, temperature: 0.2, ...body }),
+      signal: AbortSignal.timeout(60_000),
+    });
+    if (res.ok) return (await res.json()).choices[0].message;
+
+    const errText = await res.text();
+    console.error(res.status, errText);
+    if (res.status === 429 && attempt < 2) {
+      const m = errText.match(/try again in\s+([\d.]+)\s*(ms|s)/i);
+      const retryHeader = Number(res.headers.get("retry-after"));
+      const waitMs = m
+        ? Math.ceil(Number(m[1]) * (m[2].toLowerCase() === "s" ? 1000 : 1)) + 300
+        : Number.isFinite(retryHeader) && retryHeader > 0
+          ? retryHeader * 1000
+          : 2000;
+      if (waitMs <= 12_000) {
+        await new Promise((r) => setTimeout(r, waitMs));
+        continue;
+      }
+    }
     throw new Error(res.status === 429 ? "Rate limit reached. Wait a minute." : `LLM error ${res.status}. See the server terminal.`);
   }
-  return (await res.json()).choices[0].message;
 }
 
 // Structured extraction: ask for JSON, then validate it. Retry once if invalid.
