@@ -2,3 +2,7 @@ node_modules
 .env
 dist
 server/data
+.netlify
+*.db
+*.db-wal
+*.db-shm

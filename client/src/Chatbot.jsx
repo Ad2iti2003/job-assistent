@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { IconChat, IconSparkle } from "./icons.jsx";
 
 const STARTERS = [
   "What's missing in my profile?",
@@ -12,7 +13,7 @@ export default function Chatbot({ tab, report, resumeFile, url, onNavigate }) {
   const [messages, setMessages] = useState([
     {
       role: "assistant",
-      content: "Hi! I'm your Job Assistant AI. Ask me about your saved profile, match score, filling job portals, or finding private and government jobs.",
+      content: "Hi! I'm your JobPilot AI Assistant. Ask me about your saved profile, match score, filling job portals, or finding private and government jobs.",
     },
   ]);
   const [input, setInput] = useState("");
@@ -73,9 +74,12 @@ export default function Chatbot({ tab, report, resumeFile, url, onNavigate }) {
       {open && (
         <aside className="chat-panel" aria-label="AI Job Assistant Chatbot">
           <header className="chat-header">
-            <div>
-              <strong>AI Job Assistant</strong>
-              <div className="chat-sub">Knows your profile &amp; tracker status</div>
+            <div className="chat-title-row">
+              <span className="chat-avatar"><IconSparkle size={16} /></span>
+              <div>
+                <strong style={{ fontSize: "0.9rem" }}>JobPilot AI</strong>
+                <div className="chat-sub">Context-aware • No PII sent</div>
+              </div>
             </div>
             <div className="chat-header-actions">
               <button
@@ -97,9 +101,10 @@ export default function Chatbot({ tab, report, resumeFile, url, onNavigate }) {
           </header>
 
           <div className="chat-nav">
-            <button type="button" onClick={() => onNavigate("apply")}>Match &amp; Apply</button>
-            <button type="button" onClick={() => onNavigate("profile")}>Profile &amp; Docs</button>
             <button type="button" onClick={() => onNavigate("jobs")}>Find Jobs</button>
+            <button type="button" onClick={() => onNavigate("apply")}>Match &amp; Apply</button>
+            <button type="button" onClick={() => onNavigate("profile")}>Profile</button>
+            <button type="button" onClick={() => onNavigate("auto")}>Auto-Pilot</button>
           </div>
 
           <div className="chat-messages">
@@ -135,7 +140,8 @@ export default function Chatbot({ tab, report, resumeFile, url, onNavigate }) {
       )}
 
       <button type="button" className="chat-fab" onClick={() => setOpen((v) => !v)}>
-        {open ? "Close AI Chat" : "AI Assistant"}
+        <IconChat size={16} />
+        <span>{open ? "Close AI" : "AI Assistant"}</span>
       </button>
     </div>
   );

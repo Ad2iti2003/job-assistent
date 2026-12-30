@@ -4,6 +4,14 @@
   "scripts": {
     "install:all": "npm install --prefix server && npm install --prefix client && npm run browser --prefix server",
     "server": "npm start --prefix server",
-    "client": "npm run dev --prefix client"
+    "client": "npm run dev --prefix client",
+    "python": "python python-agent/service.py"
+  },
+  "dependencies": {
+    "@netlify/blobs": "^11.1.15",
+    "@netlify/database": "^2.0.6",
+    "mammoth": "^1.13.1",
+    "unpdf": "^3.1.1",
+    "zod": "^4.6.7"
   }
 }

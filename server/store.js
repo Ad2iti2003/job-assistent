@@ -1,13 +1,9 @@
-// Local file-backed storage in server/data/ (gitignored).
-// Keeps personal profile, uploaded documents, and job tracker on this machine.
+// Per-user database-backed storage using SQLite (server/db.js) + isolated per-user doc folders.
+// Every function requires `userId` so users can never read or modify another user's data.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-
-const DATA_DIR = path.join(import.meta.dirname, "data");
-const DOCS_DIR = path.join(DATA_DIR, "docs");
-const PROFILE_FILE = path.join(DATA_DIR, "profile.json");
-const JOBS_FILE = path.join(DATA_DIR, "jobs.json");
+import { db, getUserDocsDir } from "./db.js";
 
 export const DOC_TYPES = [
   "resume",
@@ -88,21 +84,27 @@ export const EMPTY_PROFILE = {
   },
 };
 
-function ensureDirs() {
-  fs.mkdirSync(DOCS_DIR, { recursive: true });
-}
+export const DEFAULT_AUTO_CONFIG = {
+  enabled: false,
+  intervalMinutes: 60,
+  query: "software engineer",
+  country: "india",
+  city: "",
+  category: "all",
+  experienceLevel: "fresher",
+  experienceYears: "0",
+  minScore: 30,
+  maxResults: 30,
+  autoApplyEnabled: false,
+  autoApplyThreshold: 60,
+  autoApplySubmit: false,
+  autoApplyMaxPerRun: 3,
+};
 
-function readJson(file, fallback) {
-  try {
-    return JSON.parse(fs.readFileSync(file, "utf8"));
-  } catch {
-    return fallback;
+function requireUserId(userId) {
+  if (!userId || typeof userId !== "string") {
+    throw new Error("Missing authenticated userId.");
   }
-}
-
-function writeJson(file, data) {
-  ensureDirs();
-  fs.writeFileSync(file, JSON.stringify(data, null, 2), "utf8");
 }
 
 function deepMerge(base, incoming) {
@@ -121,16 +123,23 @@ function deepMerge(base, incoming) {
   return out;
 }
 
-export function loadProfile() {
-  return deepMerge(EMPTY_PROFILE, readJson(PROFILE_FILE, EMPTY_PROFILE));
+export function loadProfile(userId) {
+  requireUserId(userId);
+  const row = db.prepare("SELECT data_json FROM profiles WHERE user_id = ?").get(userId);
+  if (!row) return structuredClone(EMPTY_PROFILE);
+  try {
+    return deepMerge(EMPTY_PROFILE, JSON.parse(row.data_json));
+  } catch {
+    return structuredClone(EMPTY_PROFILE);
+  }
 }
 
-export function saveProfile(incoming) {
-  const merged = deepMerge(loadProfile(), incoming);
+export function saveProfile(userId, incoming) {
+  requireUserId(userId);
+  const merged = deepMerge(loadProfile(userId), incoming);
   if (merged.sameAsPresent) {
     merged.permanentAddress = { ...merged.presentAddress };
   }
-  // Keep fullName and firstName/lastName loosely synced when one side is blank.
   if (!merged.personal.fullName && (merged.personal.firstName || merged.personal.lastName)) {
     merged.personal.fullName = [merged.personal.firstName, merged.personal.middleName, merged.personal.lastName]
       .filter(Boolean).join(" ");
@@ -144,7 +153,12 @@ export function saveProfile(incoming) {
       merged.personal.lastName = merged.personal.lastName || parts.at(-1);
     }
   }
-  writeJson(PROFILE_FILE, merged);
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO profiles (user_id, data_json, updated_at)
+    VALUES (?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET data_json = excluded.data_json, updated_at = excluded.updated_at
+  `).run(userId, JSON.stringify(merged), now);
   return merged;
 }
 
@@ -218,124 +232,238 @@ export function profileToFormValues(profile) {
   return Object.fromEntries(entries.filter(([, v]) => typeof v === "string" && v.trim()));
 }
 
-const META_FILE = path.join(DATA_DIR, "docs-meta.json");
-
-export function listDocs() {
-  ensureDirs();
-  const meta = readJson(META_FILE, {});
+export function listDocs(userId) {
+  requireUserId(userId);
+  const rows = db.prepare(
+    "SELECT doc_type, filename, stored_path, size, uploaded_at FROM documents WHERE user_id = ?"
+  ).all(userId);
   const result = {};
-  for (const type of DOC_TYPES) {
-    const info = meta[type];
-    if (info?.storedName && fs.existsSync(path.join(DOCS_DIR, info.storedName))) {
-      result[type] = {
-        filename: info.filename,
-        size: info.size,
-        uploadedAt: info.uploadedAt,
+  for (const row of rows) {
+    if (DOC_TYPES.includes(row.doc_type) && row.stored_path && fs.existsSync(row.stored_path)) {
+      result[row.doc_type] = {
+        filename: row.filename,
+        size: row.size,
+        uploadedAt: row.uploaded_at,
       };
     }
   }
   return result;
 }
 
-export function getDocPaths() {
-  ensureDirs();
-  const meta = readJson(META_FILE, {});
+export function getDocPaths(userId) {
+  requireUserId(userId);
+  const rows = db.prepare(
+    "SELECT doc_type, stored_path FROM documents WHERE user_id = ?"
+  ).all(userId);
   const paths = {};
-  for (const type of DOC_TYPES) {
-    const info = meta[type];
-    const full = info?.storedName ? path.join(DOCS_DIR, info.storedName) : "";
-    if (full && fs.existsSync(full)) paths[type] = full;
+  for (const row of rows) {
+    if (DOC_TYPES.includes(row.doc_type) && row.stored_path && fs.existsSync(row.stored_path)) {
+      paths[row.doc_type] = row.stored_path;
+    }
   }
   return paths;
 }
 
-export function saveDoc(type, filename, buffer) {
+export function saveDoc(userId, type, filename, buffer) {
+  requireUserId(userId);
   if (!DOC_TYPES.includes(type)) {
     throw Object.assign(new Error("Unknown document type."), { status: 400 });
   }
-  ensureDirs();
-  const meta = readJson(META_FILE, {});
-  if (meta[type]?.storedName) {
-    fs.rmSync(path.join(DOCS_DIR, meta[type].storedName), { force: true });
+  const existing = db.prepare(
+    "SELECT stored_path FROM documents WHERE user_id = ? AND doc_type = ?"
+  ).get(userId, type);
+  if (existing?.stored_path) {
+    fs.rmSync(existing.stored_path, { force: true });
   }
+
+  const userDir = getUserDocsDir(userId);
   const safeExt = path.extname(filename).toLowerCase().replace(/[^a-z0-9.]/g, "") || ".bin";
-  const storedName = `${type}${safeExt}`;
-  fs.writeFileSync(path.join(DOCS_DIR, storedName), buffer);
-  meta[type] = {
-    filename: path.basename(filename).slice(0, 120),
-    storedName,
-    size: buffer.length,
-    uploadedAt: new Date().toISOString(),
+  const storedPath = path.join(userDir, `${type}${safeExt}`);
+  fs.writeFileSync(storedPath, buffer);
+
+  const safeName = path.basename(filename).slice(0, 120) || type;
+  const uploadedAt = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO documents (id, user_id, doc_type, filename, stored_path, size, uploaded_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(user_id, doc_type) DO UPDATE SET
+      filename = excluded.filename,
+      stored_path = excluded.stored_path,
+      size = excluded.size,
+      uploaded_at = excluded.uploaded_at
+  `).run(crypto.randomUUID(), userId, type, safeName, storedPath, buffer.length, uploadedAt);
+
+  return { filename: safeName, size: buffer.length, uploadedAt };
+}
+
+export function deleteDoc(userId, type) {
+  requireUserId(userId);
+  const existing = db.prepare(
+    "SELECT stored_path FROM documents WHERE user_id = ? AND doc_type = ?"
+  ).get(userId, type);
+  if (existing?.stored_path) {
+    fs.rmSync(existing.stored_path, { force: true });
+  }
+  db.prepare("DELETE FROM documents WHERE user_id = ? AND doc_type = ?").run(userId, type);
+}
+
+function rowToJob(row) {
+  return {
+    id: row.id,
+    title: row.title,
+    company: row.company,
+    category: row.category,
+    source: row.source,
+    location: row.location,
+    url: row.url,
+    postedAt: row.posted_at,
+    status: row.status,
+    notes: row.notes,
+    updatedAt: row.updated_at,
   };
-  writeJson(META_FILE, meta);
-  return { filename: meta[type].filename, size: meta[type].size, uploadedAt: meta[type].uploadedAt };
 }
 
-export function deleteDoc(type) {
-  const meta = readJson(META_FILE, {});
-  if (meta[type]?.storedName) {
-    fs.rmSync(path.join(DOCS_DIR, meta[type].storedName), { force: true });
-    delete meta[type];
-    writeJson(META_FILE, meta);
+export function listJobs(userId) {
+  requireUserId(userId);
+  const rows = db.prepare(
+    "SELECT id, title, company, category, source, location, url, posted_at, status, notes, updated_at FROM jobs WHERE user_id = ? ORDER BY updated_at DESC"
+  ).all(userId);
+  return rows.map(rowToJob);
+}
+
+export function upsertJob(userId, job) {
+  requireUserId(userId);
+  const url = String(job.url || "").trim().slice(0, 1000);
+  const now = new Date().toISOString();
+
+  if (url) {
+    const existing = db.prepare("SELECT * FROM jobs WHERE user_id = ? AND url = ?").get(userId, url);
+    if (existing) {
+      const next = {
+        title: String(job.title ?? existing.title).slice(0, 200),
+        company: String(job.company ?? existing.company).slice(0, 120),
+        category: job.category === "government" ? "government" : job.category === "private" ? "private" : existing.category,
+        source: String(job.source ?? existing.source).slice(0, 60),
+        location: String(job.location ?? existing.location).slice(0, 120),
+        posted_at: job.postedAt ?? existing.posted_at,
+        status: job.status === "applied" ? "applied" : job.status === "not_applied" ? "not_applied" : existing.status,
+        notes: String(job.notes ?? existing.notes).slice(0, 1000),
+        updated_at: now,
+      };
+      db.prepare(`
+        UPDATE jobs
+        SET title = ?, company = ?, category = ?, source = ?, location = ?, posted_at = ?, status = ?, notes = ?, updated_at = ?
+        WHERE id = ? AND user_id = ?
+      `).run(
+        next.title, next.company, next.category, next.source, next.location,
+        next.posted_at, next.status, next.notes, next.updated_at, existing.id, userId
+      );
+      return rowToJob({ ...existing, ...next });
+    }
   }
-}
 
-export function listJobs() {
-  const jobs = readJson(JOBS_FILE, []);
-  return Array.isArray(jobs) ? jobs : [];
-}
-
-export function upsertJob(job) {
-  const jobs = listJobs();
-  const url = (job.url || "").trim();
-  const existing = url ? jobs.find((j) => j.url === url) : null;
-  if (existing) {
-    Object.assign(existing, {
-      title: job.title ?? existing.title,
-      company: job.company ?? existing.company,
-      category: job.category ?? existing.category,
-      source: job.source ?? existing.source,
-      location: job.location ?? existing.location,
-      postedAt: job.postedAt ?? existing.postedAt,
-      status: job.status ?? existing.status,
-      notes: job.notes ?? existing.notes,
-      updatedAt: new Date().toISOString(),
-    });
-    writeJson(JOBS_FILE, jobs);
-    return existing;
-  }
   const item = {
     id: crypto.randomUUID(),
-    title: (job.title || "Untitled role").slice(0, 200),
-    company: (job.company || "").slice(0, 120),
+    title: String(job.title || "Untitled role").slice(0, 200),
+    company: String(job.company || "").slice(0, 120),
     category: job.category === "government" ? "government" : "private",
-    source: (job.source || "manual").slice(0, 60),
-    location: (job.location || "").slice(0, 120),
-    url: url.slice(0, 1000),
-    postedAt: job.postedAt || new Date().toISOString(),
+    source: String(job.source || "manual").slice(0, 60),
+    location: String(job.location || "").slice(0, 120),
+    url,
+    postedAt: job.postedAt || now,
     status: job.status === "applied" ? "applied" : "not_applied",
-    notes: (job.notes || "").slice(0, 1000),
-    updatedAt: new Date().toISOString(),
+    notes: String(job.notes || "").slice(0, 1000),
+    updatedAt: now,
   };
-  jobs.unshift(item);
-  writeJson(JOBS_FILE, jobs);
+  db.prepare(`
+    INSERT INTO jobs (id, user_id, title, company, category, source, location, url, posted_at, status, notes, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    item.id, userId, item.title, item.company, item.category, item.source,
+    item.location, item.url, item.postedAt, item.status, item.notes, item.updatedAt
+  );
   return item;
 }
 
-export function updateJob(id, patch) {
-  const jobs = listJobs();
-  const item = jobs.find((j) => j.id === id);
-  if (!item) return null;
-  if (patch.status === "applied" || patch.status === "not_applied") item.status = patch.status;
-  if (typeof patch.notes === "string") item.notes = patch.notes.slice(0, 1000);
-  item.updatedAt = new Date().toISOString();
-  writeJson(JOBS_FILE, jobs);
-  return item;
+export function updateJob(userId, id, patch) {
+  requireUserId(userId);
+  const existing = db.prepare("SELECT * FROM jobs WHERE id = ? AND user_id = ?").get(id, userId);
+  if (!existing) return null;
+  const status = patch.status === "applied" || patch.status === "not_applied" ? patch.status : existing.status;
+  const notes = typeof patch.notes === "string" ? patch.notes.slice(0, 1000) : existing.notes;
+  const now = new Date().toISOString();
+  db.prepare("UPDATE jobs SET status = ?, notes = ?, updated_at = ? WHERE id = ? AND user_id = ?")
+    .run(status, notes, now, id, userId);
+  return rowToJob({ ...existing, status, notes, updated_at: now });
 }
 
-export function deleteJob(id) {
-  const jobs = listJobs();
-  const next = jobs.filter((j) => j.id !== id);
-  writeJson(JOBS_FILE, next);
-  return next.length !== jobs.length;
+export function deleteJob(userId, id) {
+  requireUserId(userId);
+  const info = db.prepare("DELETE FROM jobs WHERE id = ? AND user_id = ?").run(id, userId);
+  return info.changes > 0;
+}
+
+// Per-user Auto-Pilot settings and matched results stored in SQLite.
+export function loadAutoConfig(userId) {
+  requireUserId(userId);
+  const row = db.prepare("SELECT config_json FROM user_auto_config WHERE user_id = ?").get(userId);
+  if (!row) return { ...DEFAULT_AUTO_CONFIG };
+  try {
+    return { ...DEFAULT_AUTO_CONFIG, ...JSON.parse(row.config_json) };
+  } catch {
+    return { ...DEFAULT_AUTO_CONFIG };
+  }
+}
+
+export function saveAutoConfig(userId, patch) {
+  requireUserId(userId);
+  const current = loadAutoConfig(userId);
+  const next = { ...current };
+  for (const key of Object.keys(DEFAULT_AUTO_CONFIG)) {
+    if (key in (patch || {})) next[key] = patch[key];
+  }
+  next.intervalMinutes = Math.max(5, Math.min(1440, Number(next.intervalMinutes) || 60));
+  next.minScore = Math.max(0, Math.min(100, Number(next.minScore) || 0));
+  next.maxResults = Math.max(5, Math.min(100, Number(next.maxResults) || 30));
+  next.enabled = Boolean(next.enabled);
+  next.autoApplyEnabled = Boolean(next.autoApplyEnabled);
+  next.autoApplyThreshold = maxClamp(next.autoApplyThreshold, 1, 100, 60);
+  next.autoApplySubmit = Boolean(next.autoApplySubmit);
+  next.autoApplyMaxPerRun = maxClamp(next.autoApplyMaxPerRun, 1, 10, 3);
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO user_auto_config (user_id, config_json, updated_at)
+    VALUES (?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET config_json = excluded.config_json, updated_at = excluded.updated_at
+  `).run(userId, JSON.stringify(next), now);
+  return next;
+}
+
+function maxClamp(val, min, max, fallback) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+export function loadAutoMatches(userId) {
+  requireUserId(userId);
+  const row = db.prepare("SELECT matches_json FROM user_auto_matches WHERE user_id = ?").get(userId);
+  if (!row) {
+    return { lastRunAt: null, modelUsed: null, totalScanned: 0, matches: [], autoApplyResults: [], warnings: [], history: [] };
+  }
+  try {
+    return JSON.parse(row.matches_json);
+  } catch {
+    return { lastRunAt: null, modelUsed: null, totalScanned: 0, matches: [], autoApplyResults: [], warnings: [], history: [] };
+  }
+}
+
+export function saveAutoMatches(userId, data) {
+  requireUserId(userId);
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO user_auto_matches (user_id, matches_json, updated_at)
+    VALUES (?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET matches_json = excluded.matches_json, updated_at = excluded.updated_at
+  `).run(userId, JSON.stringify(data), now);
 }

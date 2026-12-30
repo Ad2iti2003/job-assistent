@@ -96,7 +96,17 @@ async function waitForPageReady(page) {
   }, { timeout: 4000 }).catch(() => {});
 }
 
-export async function openPage(url) {
+const cleanError = (msg = "") =>
+  String(msg).replace(/\x1b\[[0-9;]*m/g, "").split("\n")[0].trim().slice(0, 200);
+
+let browserQueue = Promise.resolve();
+function withBrowserLock(fn) {
+  const next = browserQueue.then(fn, fn);
+  browserQueue = next.catch(() => {});
+  return next;
+}
+
+async function openPageInternal(url) {
   await browser?.close().catch(() => {});
   browser = await chromium.launch({
     headless: process.env.HEADLESS === "1", // visible by default so you can navigate, sign in, and review
@@ -107,19 +117,23 @@ export async function openPage(url) {
   await page.goto(url, { waitUntil: "domcontentloaded" });
   await page.bringToFront().catch(() => {});
   await waitForPageReady(page);
-  return { url: page.url(), title: await page.title().catch(() => "") };
+  return page;
 }
 
-export async function fillOpenPage(values, { autoSubmit = false, docPaths = {} } = {}) {
-  const page = getActivePage();
-  if (!page) {
-    throw new Error("No browser page is open. Click Open URL first (or use Fill form).");
-  }
+export async function openPage(url) {
+  return withBrowserLock(async () => {
+    const page = await openPageInternal(url);
+    return { url: page.url(), title: await page.title().catch(() => "") };
+  });
+}
+
+async function fillTargetPage(page, values, { autoSubmit = false, docPaths = {} } = {}) {
   await page.bringToFront().catch(() => {});
   await waitForPageReady(page);
 
   const attached = await attachDocuments(page, docPaths);
   const log = [];
+  const usedFields = new Set();
   let fields = [];
 
   // Scan first so we can bail early with a clear message on job-posting pages without forms.
@@ -151,7 +165,6 @@ export async function fillOpenPage(values, { autoSubmit = false, docPaths = {} }
       JSON.stringify({ fields: compactFields, available_keys: Object.keys(values) })
     );
 
-    const usedFields = new Set();
     for (const { field_id, value_key } of mappings) {
       if (usedFields.has(field_id)) continue;
       const field = fields.find((f) => f.field_id === field_id);
@@ -181,8 +194,20 @@ export async function fillOpenPage(values, { autoSubmit = false, docPaths = {} }
     return { filled: log, attached, skipped, submitted: false, submitMessage: "", pageUrl: page.url() };
   }
 
+  // Never click an unrelated search/newsletter submit button when zero application fields were filled.
+  if (log.length === 0 && attached.length === 0) {
+    return {
+      filled: [],
+      attached: [],
+      skipped,
+      submitted: false,
+      pageUrl: page.url(),
+      submitMessage: "Not submitted: no application fields were filled (this looks like a job posting page). Open the posting and click Apply manually.",
+    };
+  }
+
   // Deterministic submit gate: refuse if login, CAPTCHA, or required fields remain incomplete.
-  const check = await page.evaluate(() => {
+  const check = await page.evaluate((filledIds) => {
     const captchaSel = 'iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="turnstile"], .g-recaptcha, .h-captcha, .cf-turnstile';
     if (document.querySelector(captchaSel)) {
       return { ok: false, reason: "Not submitted: CAPTCHA detected. Complete it and submit manually." };
@@ -191,8 +216,9 @@ export async function fillOpenPage(values, { autoSubmit = false, docPaths = {} }
     if ([...document.querySelectorAll('input[type="password"]')].some(visible)) {
       return { ok: false, reason: "Not submitted: password/login field detected. Sign in and submit manually." };
     }
-    const firstFilled = document.querySelector("[data-agent-id]");
-    const form = firstFilled?.closest("form") || [...document.querySelectorAll("form")].find(visible);
+    const anchor = filledIds.map((id) => document.querySelector(`[data-agent-id="${id}"]`)).find(Boolean)
+      || document.querySelector("[data-agent-file-id]");
+    const form = anchor?.closest("form");
     if (!form) {
       return { ok: false, reason: "Not submitted: could not locate the application form." };
     }
@@ -209,7 +235,7 @@ export async function fillOpenPage(values, { autoSubmit = false, docPaths = {} }
     }
     submitBtn.setAttribute("data-agent-submit", "1");
     return { ok: true };
-  });
+  }, [...usedFields]);
 
   if (!check.ok) {
     return { filled: log, attached, skipped, submitted: false, submitMessage: check.reason, pageUrl: page.url() };
@@ -221,11 +247,23 @@ export async function fillOpenPage(values, { autoSubmit = false, docPaths = {} }
     await page.waitForTimeout(500);
     return { filled: log, attached, skipped, submitted: true, submitMessage: "Form submitted.", pageUrl: page.url() };
   } catch (err) {
-    return { filled: log, attached, skipped, submitted: false, submitMessage: `Not submitted: ${err.message}`, pageUrl: page.url() };
+    return { filled: log, attached, skipped, submitted: false, submitMessage: `Not submitted: ${cleanError(err.message)}`, pageUrl: page.url() };
   }
 }
 
+export async function fillOpenPage(values, options = {}) {
+  return withBrowserLock(async () => {
+    const page = getActivePage();
+    if (!page) {
+      throw new Error("No browser page is open. Click Open URL first (or use Fill form).");
+    }
+    return fillTargetPage(page, values, options);
+  });
+}
+
 export async function fillForm(url, values, options = {}) {
-  await openPage(url);
-  return fillOpenPage(values, options);
+  return withBrowserLock(async () => {
+    const page = await openPageInternal(url);
+    return fillTargetPage(page, values, options);
+  });
 }

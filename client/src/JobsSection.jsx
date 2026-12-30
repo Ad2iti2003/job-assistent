@@ -1,4 +1,19 @@
 import { useState } from "react";
+import {
+  getInitials,
+  getTintIndex,
+  IconBookmark,
+  IconBriefcase,
+  IconExternal,
+  IconFilter,
+  IconGlobe,
+  IconGrid,
+  IconList,
+  IconPin,
+  IconSearch,
+  IconSparkle,
+  IconTrash,
+} from "./icons.jsx";
 
 const ATS_PLATFORMS = new Set(["greenhouse", "lever", "ashby", "smartrecruiters", "workable"]);
 
@@ -36,6 +51,7 @@ export default function JobsSection({
   const [platform, setPlatform] = useState("all");
   const [board, setBoard] = useState("");
   const [hideApplied, setHideApplied] = useState(true);
+  const [viewMode, setViewMode] = useState("grid");
   const [trackerFilter, setTrackerFilter] = useState("not_applied");
   const [manual, setManual] = useState({ title: "", company: "", category: "government", url: "" });
 
@@ -57,12 +73,25 @@ export default function JobsSection({
 
   const liveApiCount = companies.filter((c) => c.ats).length;
 
+  const triggerSearch = (override = {}) => {
+    onSearch({
+      q: override.q ?? query,
+      category: override.category ?? category,
+      country: override.country ?? country,
+      city: override.city ?? city,
+      platform: override.platform ?? platform,
+      board: override.board ?? board,
+      experienceLevel: override.experienceLevel ?? experienceLevel,
+      experienceYears: override.experienceYears ?? experienceYears,
+    });
+  };
+
   const searchCompanyAts = (c) => {
     setCategory("private");
     setPlatform(c.ats.platform);
     setBoard(c.ats.board);
     setQuery("");
-    onSearch({ q: "", category: "private", country, city, platform: c.ats.platform, board: c.ats.board, experienceLevel, experienceYears });
+    triggerSearch({ q: "", category: "private", platform: c.ats.platform, board: c.ats.board });
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -84,16 +113,30 @@ export default function JobsSection({
     setManual({ title: "", company: "", category: "government", url: "" });
   };
 
+  const categoryBadgeClass = (cat) => (cat === "government" ? "rose" : "lavender");
+
   return (
     <>
-      <section>
-        <h2>Search Private &amp; Government Jobs</h2>
-        <div className="grid-3">
-          <label>Role / keyword
-            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="e.g. engineer, developer, ssc, clerk" />
-          </label>
-          <label>Country
-            <select value={country} onChange={(e) => setCountry(e.target.value)}>
+      {/* FINDIT Signature Integrated Search Bar */}
+      <form
+        className="search-strip-wrap"
+        onSubmit={(e) => {
+          e.preventDefault();
+          triggerSearch();
+        }}
+      >
+        <div className="search-strip">
+          <div className="search-segment">
+            <IconSearch size={17} />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Job title, company, or keywords (e.g. engineer, ssc, clerk)"
+            />
+          </div>
+          <div className="search-segment">
+            <IconPin size={17} />
+            <select value={country} onChange={(e) => setCountry(e.target.value)} aria-label="Country">
               <option value="india">India</option>
               <option value="all">All Countries</option>
               <option value="us">United States</option>
@@ -104,223 +147,355 @@ export default function JobsSection({
               <option value="australia">Australia</option>
               <option value="remote">Remote / Worldwide</option>
             </select>
-          </label>
-          <label>City (optional)
-            <select value={city} onChange={(e) => setCity(e.target.value)}>
+          </div>
+          <div className="search-segment">
+            <IconGlobe size={16} />
+            <select value={city} onChange={(e) => setCity(e.target.value)} aria-label="City">
               <option value="">Any city</option>
               {CITIES.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
-          </label>
-          <label>Category
-            <select value={category} onChange={(e) => setCategory(e.target.value)}>
-              <option value="all">All (Private + Government)</option>
+          </div>
+          <div className="search-segment">
+            <IconBriefcase size={16} />
+            <select value={category} onChange={(e) => setCategory(e.target.value)} aria-label="Category">
+              <option value="all">All Categories</option>
               <option value="private">Private</option>
               <option value="government">Government</option>
             </select>
-          </label>
-          <label>Experience
-            <select value={experienceLevel} onChange={(e) => setExperienceLevel(e.target.value)}>
-              <option value="any">Any experience</option>
-              <option value="fresher">Fresher (0 years)</option>
-              <option value="experienced">Experienced</option>
-            </select>
-          </label>
-          {experienceLevel === "experienced" && (
-            <label>How many years?
-              <input
-                type="number"
-                min="0"
-                step="0.5"
-                value={experienceYears}
-                onChange={(e) => setExperienceYears(e.target.value)}
-                placeholder="e.g. 2"
-              />
-            </label>
-          )}
-          <label>Platform / API
-            <select value={platform} onChange={(e) => setPlatform(e.target.value)}>
-              <option value="all">All Platforms (ATS + Feeds + Govt)</option>
-              <option value="greenhouse">Greenhouse (API)</option>
-              <option value="lever">Lever (API)</option>
-              <option value="ashby">Ashby (API)</option>
-              <option value="smartrecruiters">SmartRecruiters (API)</option>
-              <option value="workable">Workable (API)</option>
-              <option value="remotive">Remotive (API)</option>
-              <option value="arbeitnow">Arbeitnow (API)</option>
-              <option value="indgovtjobs">IndGovtJobs (Govt RSS)</option>
-              <option value="sarkarimap">SarkariMap (Govt RSS)</option>
-              <option value="twitter">X / Twitter (API token optional)</option>
-              <option value="linkedin">LinkedIn (filtered link)</option>
-              <option value="naukri">Naukri (filtered link)</option>
-            </select>
-          </label>
-          {ATS_PLATFORMS.has(platform) && (
-            <label>Company board slug (optional)
-              <input value={board} onChange={(e) => setBoard(e.target.value)} placeholder={ATS_PLACEHOLDERS[platform]} />
-            </label>
-          )}
-          <div className="align-end">
-            <button onClick={() => onSearch({ q: query, category, country, city, platform, board, experienceLevel, experienceYears })} disabled={!!busy}>Search jobs</button>
           </div>
+          <button type="submit" className="search-submit-btn" disabled={!!busy}>
+            Search
+          </button>
         </div>
-        <label className="check">
-          <input type="checkbox" checked={hideApplied} onChange={(e) => setHideApplied(e.target.checked)} />
-          Hide jobs I already marked as Applied
-        </label>
-        {warnings.map((w, i) => (
-          <small key={i} className="partial">{w}</small>
-        ))}
+      </form>
 
-        {portals.length > 0 && (
-          <div>
-            <h3>Official Portals ({category === "all" ? "Government + Private" : category})</h3>
-            <div className="portals">
-              {portals.map((p) => (
-                <a key={p.url} href={p.url} target="_blank" rel="noreferrer" className={`portal-link ${p.category}`}>
-                  {p.name} <small>({p.category === "government" ? "Govt" : "Private"})</small>
-                </a>
-              ))}
+      <main className="page-main">
+        {/* Two-column FINDIT Workspace */}
+        <div className="workspace-split">
+          <aside className="settings-sidebar">
+            <h1 className="sidebar-heading">Job Search Settings</h1>
+
+            <div className="sidebar-section">
+              <div className="sidebar-section-title">
+                <span>Platform / API Source</span>
+                <IconFilter size={14} />
+              </div>
+              <select value={platform} onChange={(e) => setPlatform(e.target.value)} aria-label="Platform">
+                <option value="all">All Platforms (ATS + Feeds + Govt)</option>
+                <option value="greenhouse">Greenhouse (API)</option>
+                <option value="lever">Lever (API)</option>
+                <option value="ashby">Ashby (API)</option>
+                <option value="smartrecruiters">SmartRecruiters (API)</option>
+                <option value="workable">Workable (API)</option>
+                <option value="remotive">Remotive (API)</option>
+                <option value="arbeitnow">Arbeitnow (API)</option>
+                <option value="indgovtjobs">IndGovtJobs (Govt RSS)</option>
+                <option value="sarkarimap">SarkariMap (Govt RSS)</option>
+                <option value="twitter">X / Twitter (optional token)</option>
+                <option value="linkedin">LinkedIn (filtered link)</option>
+                <option value="naukri">Naukri (filtered link)</option>
+              </select>
+              {ATS_PLATFORMS.has(platform) && (
+                <label>
+                  <span>Company board slug</span>
+                  <input value={board} onChange={(e) => setBoard(e.target.value)} placeholder={ATS_PLACEHOLDERS[platform]} />
+                </label>
+              )}
             </div>
-          </div>
-        )}
 
-        {visibleResults.length > 0 && (
-          <div className="jobs-list">
-            <h3>Live Public Listings ({visibleResults.length})</h3>
-            {visibleResults.map((job) => (
-              <div key={job.url || job.title} className="job-card">
-                <div className="job-head">
-                  <div>
-                    <strong>{job.title}</strong>
-                    <div className="hint">{[job.company, job.location, job.source, job.postedAt?.slice(0, 10)].filter(Boolean).join(" • ")}</div>
-                  </div>
-                  <span className={`badge ${job.status === "applied" ? "met" : "partial"}`}>
-                    {job.status === "applied" ? "Applied" : "Not applied"}
-                  </span>
-                </div>
-                {job.description && <p className="job-desc">{job.description}…</p>}
-                <div className="actions">
-                  <button onClick={() => onUseJob(job)}>Use in Matcher</button>
-                  <button className="secondary" onClick={() => onSaveJob({ ...job, status: job.status === "applied" ? "not_applied" : "applied" })}>
-                    {job.status === "applied" ? "Mark Not applied" : "Mark Applied"}
-                  </button>
-                  {job.url && <a href={job.url} target="_blank" rel="noreferrer" className="btn-link">Open posting</a>}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      <section>
-        <h2>Target Companies ({companies.length}) — {liveApiCount} with Live ATS API</h2>
-        <small className="hint">
-          Companies marked <strong>Live API</strong> pull open jobs directly from Greenhouse, Lever, Ashby, or SmartRecruiters right inside this app. Big companies using proprietary portals (Workday / Oracle / custom career sites) open directly on their official careers page, LinkedIn, or Naukri pre-filled for your role &amp; experience.
-        </small>
-        <div className="grid-3">
-          <label>Find company or role
-            <input value={companyQuery} onChange={(e) => setCompanyQuery(e.target.value)} placeholder="e.g. Razorpay, Google, Data Scientist" />
-          </label>
-          <label>Group
-            <select value={companyCat} onChange={(e) => setCompanyCat(e.target.value)}>
-              <option value="priority">Top 20 Priority Shortlist</option>
-              <option value="all">All 100 Companies</option>
-              {companyCategories.map((cat) => (
-                <option key={cat.id} value={cat.id}>{cat.label}</option>
-              ))}
-            </select>
-          </label>
-          <label className="check">
-            <input type="checkbox" checked={onlyLiveApi} onChange={(e) => setOnlyLiveApi(e.target.checked)} />
-            Live API only ({liveApiCount})
-          </label>
-        </div>
-        <div className="company-grid">
-          {visibleCompanies.map((c) => (
-            <div key={c.rank} className="job-card">
-              <div className="job-head">
-                <div>
-                  <strong>#{c.rank} {c.name}</strong>
-                  <div className="hint">{c.role}</div>
-                </div>
-                <div className="badge-group">
-                  {c.priority && <span className="badge priority">Top 20</span>}
-                  {c.ats && <span className="badge met">Live API</span>}
-                </div>
-              </div>
-              <div className="actions">
-                {c.ats && (
-                  <button disabled={!!busy} onClick={() => searchCompanyAts(c)}>Fetch Live Jobs</button>
-                )}
-                <a href={c.careerUrl} target="_blank" rel="noreferrer" className="btn-link">Careers</a>
-                <a href={linkedinFor(c)} target="_blank" rel="noreferrer" className="btn-link">LinkedIn</a>
-                <a href={naukriFor(c)} target="_blank" rel="noreferrer" className="btn-link">Naukri</a>
-              </div>
+            <div className="sidebar-section">
+              <div className="sidebar-section-title"><span>Experience Level</span></div>
+              <select value={experienceLevel} onChange={(e) => setExperienceLevel(e.target.value)} aria-label="Experience level">
+                <option value="any">Any experience</option>
+                <option value="fresher">Fresher (0 years)</option>
+                <option value="experienced">Experienced</option>
+              </select>
+              {experienceLevel === "experienced" && (
+                <label>
+                  <span>Years of experience</span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.5"
+                    value={experienceYears}
+                    onChange={(e) => setExperienceYears(e.target.value)}
+                    placeholder="e.g. 2"
+                  />
+                </label>
+              )}
             </div>
-          ))}
-        </div>
-      </section>
 
-      <section>
-        <h2>My Job Tracker (Not Applied vs Applied)</h2>
-        <div className="grid-2">
-          <label>Job Title
-            <input value={manual.title} onChange={(e) => setManual({ ...manual, title: e.target.value })} placeholder="e.g. SSC CGL / Applied R&D Engineer" />
-          </label>
-          <label>Organization / Company
-            <input value={manual.company} onChange={(e) => setManual({ ...manual, company: e.target.value })} placeholder="e.g. SSC / Nokia" />
-          </label>
-          <label>Type
-            <select value={manual.category} onChange={(e) => setManual({ ...manual, category: e.target.value })}>
-              <option value="government">Government</option>
-              <option value="private">Private</option>
-            </select>
-          </label>
-          <label>Job / Apply URL
-            <input value={manual.url} onChange={(e) => setManual({ ...manual, url: e.target.value })} placeholder="https://..." />
-          </label>
-        </div>
-        <button className="secondary" onClick={addManual} disabled={!!busy || !manual.title.trim()}>Add job to tracker</button>
+            <div className="sidebar-section">
+              <div className="sidebar-section-title"><span>Display Filters</span></div>
+              <label className="check">
+                <input type="checkbox" checked={hideApplied} onChange={(e) => setHideApplied(e.target.checked)} />
+                Hide jobs marked Applied
+              </label>
+              <label className="check">
+                <input type="checkbox" checked={onlyLiveApi} onChange={(e) => setOnlyLiveApi(e.target.checked)} />
+                Live API companies only ({liveApiCount})
+              </label>
+            </div>
 
-        <div className="actions">
-          {[
-            ["not_applied", "Not applied"],
-            ["applied", "Applied"],
-            ["all", "All saved"],
-          ].map(([key, label]) => (
-            <button key={key} className={trackerFilter === key ? "" : "secondary"} onClick={() => setTrackerFilter(key)}>
-              {label}
+            <button type="button" onClick={() => triggerSearch()} disabled={!!busy} style={{ width: "100%" }}>
+              <IconSearch size={15} /> Apply &amp; Search Jobs
             </button>
-          ))}
-        </div>
+          </aside>
 
-        {visibleTracked.length === 0 ? (
-          <small className="hint">No jobs in this list yet.</small>
-        ) : (
-          <div className="jobs-list">
-            {visibleTracked.map((job) => (
-              <div key={job.id} className="job-card">
-                <div className="job-head">
-                  <div>
-                    <strong>{job.title}</strong>
-                    <div className="hint">{[job.company, job.category === "government" ? "Government" : "Private", job.source].filter(Boolean).join(" • ")}</div>
-                  </div>
-                  <span className={`badge ${job.status === "applied" ? "met" : "partial"}`}>
-                    {job.status === "applied" ? "Applied" : "Not applied"}
+          <div className="workspace-content">
+            {warnings.length > 0 && (
+              <div className="banner subtle" style={{ flexDirection: "column", alignItems: "flex-start", gap: 4 }}>
+                {warnings.map((w, i) => (
+                  <small key={i} className="partial">{w}</small>
+                ))}
+              </div>
+            )}
+
+            {/* Toolbar */}
+            <div className="results-toolbar">
+              <div className="toolbar-left">
+                <h2>
+                  {visibleResults.length > 0
+                    ? `Live Public Listings (${visibleResults.length})`
+                    : "Discover Live Jobs & Target Companies"}
+                </h2>
+                {savedJobs.length > 0 && (
+                  <span className="badge lavender">
+                    {savedJobs.filter((j) => j.status !== "applied").length} unapplied saved
                   </span>
-                </div>
-                <div className="actions">
-                  {job.url && <button onClick={() => onUseJob(job)}>Use in Matcher</button>}
-                  <button className="secondary" onClick={() => onToggleApplied(job)}>
-                    {job.status === "applied" ? "Move to Not applied" : "Mark Applied"}
+                )}
+              </div>
+              <div className="toolbar-right">
+                <div className="view-toggle" role="group" aria-label="Layout view">
+                  <button type="button" className={viewMode === "list" ? "active" : ""} onClick={() => setViewMode("list")} title="List view">
+                    <IconList size={15} />
                   </button>
-                  <button className="secondary" onClick={() => onDeleteJob(job.id)}>Delete</button>
+                  <button type="button" className={viewMode === "grid" ? "active" : ""} onClick={() => setViewMode("grid")} title="Grid view">
+                    <IconGrid size={15} />
+                  </button>
                 </div>
               </div>
-            ))}
+            </div>
+
+            {/* Live Search Results Grid */}
+            {visibleResults.length > 0 ? (
+              <div className={`card-grid ${viewMode === "list" ? "list-mode" : ""}`}>
+                {visibleResults.map((job, idx) => {
+                  const isFeatured = idx === 0 && job.status !== "applied" && viewMode === "grid";
+                  const tint = getTintIndex(job.company || job.title);
+                  return (
+                    <article key={job.url || job.title} className={`entity-card ${isFeatured ? "featured" : ""}`}>
+                      {isFeatured && <span className="top-pick-ribbon">Top Result</span>}
+                      <div className="entity-top">
+                        <span className={`entity-avatar tint-${tint}`}>
+                          {getInitials(job.company || job.title)}
+                        </span>
+                        <div className="badge-group">
+                          <span className={`badge ${job.status === "applied" ? "green" : categoryBadgeClass(job.category)}`}>
+                            {job.status === "applied" ? "Applied" : job.category === "government" ? "Govt" : "Private"}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="entity-body">
+                        <h3 className="entity-title">{job.title}</h3>
+                        <div className="entity-sub">
+                          {[job.company, job.location].filter(Boolean).join(" • ") || "Open position"}
+                        </div>
+                      </div>
+                      {job.description && <p className="entity-desc">{job.description}…</p>}
+                      <div className="entity-meta-row">
+                        <span className="meta-chip">{job.source || "Live API"}</span>
+                        {job.postedAt && <span className="meta-chip">{job.postedAt.slice(0, 10)}</span>}
+                      </div>
+                      <div className="entity-actions">
+                        <button
+                          type="button"
+                          className={`icon-sq ${job.status === "applied" ? "active" : ""}`}
+                          title={job.status === "applied" ? "Mark Not applied" : "Save & Mark Applied"}
+                          onClick={() => onSaveJob({ ...job, status: job.status === "applied" ? "not_applied" : "applied" })}
+                        >
+                          <IconBookmark size={14} filled={job.status === "applied"} />
+                        </button>
+                        <button type="button" className="secondary sm btn-grow" onClick={() => onUseJob(job)}>
+                          <IconSparkle size={13} /> Match
+                        </button>
+                        {job.url && (
+                          <a href={job.url} target="_blank" rel="noreferrer" className="btn-link sm">
+                            Open <IconExternal size={12} />
+                          </a>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="empty-state">
+                <IconSearch size={24} />
+                <strong>Search live roles across Greenhouse, Lever, Ashby, SmartRecruiters &amp; Govt RSS</strong>
+                <span className="hint">Use the search bar above or click any <strong>Live API</strong> company card below to pull real-time openings.</span>
+              </div>
+            )}
+
+            {/* Official Portals */}
+            {portals.length > 0 && (
+              <section className="card">
+                <div className="panel-head">
+                  <h2>Official Portals</h2>
+                  <span className="badge sky">{category === "all" ? "Government + Private" : category}</span>
+                </div>
+                <div className="portals">
+                  {portals.map((p) => (
+                    <a key={p.url} href={p.url} target="_blank" rel="noreferrer" className={`portal-link ${p.category}`}>
+                      <span>{p.name}</span>
+                      <IconExternal size={12} />
+                    </a>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* Target 100 Companies Directory */}
+            <section className="card">
+              <div className="panel-head">
+                <div>
+                  <h2>Target Companies Directory ({companies.length})</h2>
+                  <div className="hint">
+                    <strong>{liveApiCount} companies</strong> support one-click live JSON job fetching; others open pre-filtered official career pages, LinkedIn &amp; Naukri.
+                  </div>
+                </div>
+                <span className="badge green">{liveApiCount} Live APIs</span>
+              </div>
+
+              <div className="grid-2">
+                <input
+                  value={companyQuery}
+                  onChange={(e) => setCompanyQuery(e.target.value)}
+                  placeholder="Filter companies or roles (e.g. Razorpay, Google)…"
+                />
+                <select value={companyCat} onChange={(e) => setCompanyCat(e.target.value)} aria-label="Company group">
+                  <option value="priority">Top 20 Priority Shortlist</option>
+                  <option value="all">All 100 Companies</option>
+                  {companyCategories.map((cat) => (
+                    <option key={cat.id} value={cat.id}>{cat.label}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="company-grid">
+                {visibleCompanies.map((c) => {
+                  const tint = getTintIndex(c.name);
+                  return (
+                    <article key={c.rank} className="entity-card">
+                      <div className="entity-top">
+                        <span className={`entity-avatar tint-${tint}`}>{getInitials(c.name)}</span>
+                        <div className="badge-group">
+                          {c.priority && <span className="badge sky">Top 20</span>}
+                          {c.ats && <span className="badge green">Live API</span>}
+                        </div>
+                      </div>
+                      <div className="entity-body">
+                        <h3 className="entity-title">#{c.rank} {c.name}</h3>
+                        <div className="entity-sub">{c.role}</div>
+                      </div>
+                      <div className="entity-actions" style={{ flexWrap: "wrap" }}>
+                        {c.ats && (
+                          <button type="button" className="sm btn-grow" disabled={!!busy} onClick={() => searchCompanyAts(c)}>
+                            Fetch Jobs
+                          </button>
+                        )}
+                        <a href={c.careerUrl} target="_blank" rel="noreferrer" className="btn-link sm">Careers</a>
+                        <a href={linkedinFor(c)} target="_blank" rel="noreferrer" className="btn-link sm">LinkedIn</a>
+                        <a href={naukriFor(c)} target="_blank" rel="noreferrer" className="btn-link sm">Naukri</a>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* My Job Tracker */}
+            <section className="card">
+              <div className="panel-head">
+                <div>
+                  <h2>My Job Tracker</h2>
+                  <div className="hint">Keep private and government applications organized locally.</div>
+                </div>
+                <div className="seg-tabs" role="tablist">
+                  {[
+                    ["not_applied", "Not applied"],
+                    ["applied", "Applied"],
+                    ["all", "All saved"],
+                  ].map(([key, label]) => (
+                    <button key={key} type="button" className={trackerFilter === key ? "active" : ""} onClick={() => setTrackerFilter(key)}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid-2">
+                <input value={manual.title} onChange={(e) => setManual({ ...manual, title: e.target.value })} placeholder="Job Title (e.g. SSC CGL / R&D Engineer)" />
+                <input value={manual.company} onChange={(e) => setManual({ ...manual, company: e.target.value })} placeholder="Organization / Company" />
+                <select value={manual.category} onChange={(e) => setManual({ ...manual, category: e.target.value })} aria-label="Job type">
+                  <option value="government">Government</option>
+                  <option value="private">Private</option>
+                </select>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <input value={manual.url} onChange={(e) => setManual({ ...manual, url: e.target.value })} placeholder="Apply URL (https://…)" />
+                  <button type="button" className="secondary" onClick={addManual} disabled={!!busy || !manual.title.trim()}>
+                    Add
+                  </button>
+                </div>
+              </div>
+
+              {visibleTracked.length === 0 ? (
+                <div className="empty-state" style={{ padding: 24 }}>
+                  <IconBriefcase size={20} />
+                  <strong>No jobs in this view yet</strong>
+                  <span className="hint">Save roles from search results above or add one manually.</span>
+                </div>
+              ) : (
+                <div className="card-grid">
+                  {visibleTracked.map((job) => {
+                    const tint = getTintIndex(job.company || job.title);
+                    return (
+                      <article key={job.id} className="entity-card">
+                        <div className="entity-top">
+                          <span className={`entity-avatar tint-${tint}`}>{getInitials(job.company || job.title)}</span>
+                          <div className="badge-group">
+                            <span className={`badge ${job.category === "government" ? "rose" : "lavender"}`}>
+                              {job.category === "government" ? "Govt" : "Private"}
+                            </span>
+                            <span className={`badge ${job.status === "applied" ? "green" : "amber"}`}>
+                              {job.status === "applied" ? "Applied" : "Saved"}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="entity-body">
+                          <h3 className="entity-title">{job.title}</h3>
+                          <div className="entity-sub">{[job.company, job.source].filter(Boolean).join(" • ")}</div>
+                        </div>
+                        <div className="entity-actions">
+                          <button type="button" className="ghost-danger" title="Delete" onClick={() => onDeleteJob(job.id)}>
+                            <IconTrash size={14} />
+                          </button>
+                          <button type="button" className="secondary sm btn-grow" onClick={() => onToggleApplied(job)}>
+                            {job.status === "applied" ? "Unmark" : "Mark Applied"}
+                          </button>
+                          {job.url && (
+                            <button type="button" className="sm" onClick={() => onUseJob(job)}>Match</button>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
           </div>
-        )}
-      </section>
+        </div>
+      </main>
     </>
   );
 }

@@ -3,7 +3,6 @@
 // - Public remote/general feeds: Remotive, Arbeitnow
 // - Government notifications: IndGovtJobs RSS feed
 // - Verification & portal links: SarkariMap + official UPSC, SSC, Railway, PSU, IBPS, NCS, Employment News
-import { listJobs } from "./store.js";
 
 const DEFAULT_BOARDS = {
   greenhouse: ["razorpaysoftwareprivatelimited", "groww", "stripe", "mongodb", "elastic", "databricks", "cloudflare", "gleanwork", "commvault"],
@@ -302,14 +301,14 @@ const ATS_FETCHERS = {
 
 export async function searchJobs(
   rawQuery = "",
-  { category = "all", country = "all", city = "", platform = "all", board = "", experienceLevel = "any", experienceYears = "" } = {}
+  { category = "all", country = "all", city = "", platform = "all", board = "", experienceLevel = "any", experienceYears = "", savedJobs = [] } = {}
 ) {
   const query = rawQuery.trim();
   const cityLower = city.trim().toLowerCase();
   const qWords = query.toLowerCase().split(/\s+/).filter(Boolean);
   const countryKey = Object.hasOwn(COUNTRY_PATTERNS, country) ? country : "all";
   const countryRe = COUNTRY_PATTERNS[countryKey];
-  const saved = listJobs();
+  const saved = Array.isArray(savedJobs) ? savedJobs : [];
   const byUrl = new Map(saved.filter((j) => j.url).map((j) => [j.url, j]));
 
   const tasks = [];

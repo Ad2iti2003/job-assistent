@@ -1,20 +1,21 @@
 import { useEffect, useState } from "react";
+import AuthScreen from "./AuthScreen.jsx";
+import AutoPilotSection from "./AutoPilotSection.jsx";
 import Chatbot from "./Chatbot.jsx";
+import {
+  IconBolt,
+  IconBrand,
+  IconBriefcase,
+  IconCheck,
+  IconExternal,
+  IconFile,
+  IconSearch,
+  IconSparkle,
+  IconUpload,
+  IconUser,
+} from "./icons.jsx";
 import JobsSection from "./JobsSection.jsx";
 import ProfileSection from "./ProfileSection.jsx";
-
-async function reqJson(path, options = {}) {
-  const res = await fetch(path, options);
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || "Server is not responding.");
-  return data;
-}
-
-const post = (path, body) => reqJson(path, {
-  method: "POST",
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify(body),
-});
 
 function findApplyUrl(jobText) {
   const applyMatch = jobText.match(/apply(?:\s+link|\s+url|\s+here)?\s*[:\-]?\s*(https?:\/\/\S+)/i);
@@ -49,6 +50,8 @@ function countSavedFields(profile) {
 }
 
 export default function App() {
+  const [authState, setAuthState] = useState("checking"); // "checking" | "guest" | "ready"
+  const [user, setUser] = useState(null);
   const [tab, setTab] = useState("apply");
   const [profile, setProfile] = useState(EMPTY_PROFILE);
   const [docs, setDocs] = useState({});
@@ -63,6 +66,7 @@ export default function App() {
   const [resumeFile, setResumeFile] = useState("");
   const [job, setJob] = useState("");
   const [report, setReport] = useState(null);
+  const [localMatch, setLocalMatch] = useState(null);
   const [questions, setQuestions] = useState("Why do you want this role?");
   const [answers, setAnswers] = useState([]);
   const [url, setUrl] = useState("http://localhost:5001/demo-form");
@@ -88,7 +92,62 @@ export default function App() {
     }
   }
 
+  const clearUserData = () => {
+    setProfile(structuredClone(EMPTY_PROFILE));
+    setDocs({});
+    setSavedJobs([]);
+    setCompanies([]);
+    setCompanyCategories([]);
+    setSearchResults([]);
+    setPortals([]);
+    setJobWarnings([]);
+    setResume("");
+    setResumeFile("");
+    setJob("");
+    setReport(null);
+    setLocalMatch(null);
+    setAnswers([]);
+    setFilled(null);
+    setBrowserOpen(false);
+    setNotice("");
+    setError("");
+  };
+
+  async function reqJson(path, options = {}) {
+    const res = await fetch(path, options);
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401 && !path.startsWith("/api/auth/")) {
+      clearUserData();
+      setUser(null);
+      setAuthState("guest");
+      throw new Error(data.error || "Session expired. Please sign in again.");
+    }
+    if (!res.ok) throw new Error(data.error || "Server is not responding.");
+    return data;
+  }
+
+  const post = (path, body) => reqJson(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
   useEffect(() => {
+    fetch("/api/auth/me")
+      .then(async (res) => {
+        if (!res.ok) {
+          setAuthState("guest");
+          return;
+        }
+        const data = await res.json();
+        setUser(data.user);
+        setAuthState("ready");
+      })
+      .catch(() => setAuthState("guest"));
+  }, []);
+
+  useEffect(() => {
+    if (authState !== "ready" || !user) return;
     Promise.all([
       reqJson("/api/profile").catch(() => null),
       reqJson("/api/docs").catch(() => null),
@@ -101,9 +160,22 @@ export default function App() {
       if (c?.companies) setCompanies(c.companies);
       if (c?.categories) setCompanyCategories(c.categories);
     });
-  }, []);
+  }, [authState, user]);
 
-  const reset = () => { setReport(null); setAnswers([]); setFilled(null); };
+  const handleAuthenticated = (authedUser) => {
+    clearUserData();
+    setUser(authedUser);
+    setAuthState("ready");
+  };
+
+  const handleLogout = async () => {
+    await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+    clearUserData();
+    setUser(null);
+    setAuthState("guest");
+  };
+
+  const reset = () => { setReport(null); setLocalMatch(null); setAnswers([]); setFilled(null); };
 
   const uploadResume = (e) => {
     const file = e.target.files?.[0];
@@ -197,9 +269,14 @@ export default function App() {
     setJob([item.title, item.company, item.location, item.description || "", item.url ? `Apply Link: ${item.url}` : ""].filter(Boolean).join("\n"));
     reset();
     setTab("apply");
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   const analyze = () => run("Analyzing…", async () => setReport(await post("/api/analyze", { resume, job })));
+
+  const quickLocalMatch = () => run("Scoring locally (sentence-transformers)…", async () => {
+    setLocalMatch(await post("/api/auto/match-score", { resume, job }));
+  });
 
   const draft = () => run("Drafting…", async () => {
     const list = questions.split("\n").map((q) => q.trim()).filter(Boolean);
@@ -207,7 +284,6 @@ export default function App() {
     setAnswers(data.answers.map((a) => ({ ...a, approved: false })));
   });
 
-  // Extra approved answer values from this session (backend automatically merges all saved profile fields).
   const extraValues = Object.fromEntries(
     answers.filter((a) => a.approved && a.answer.trim()).map((a) => [a.question, a.answer])
   );
@@ -244,32 +320,73 @@ export default function App() {
   const edit = (i, change) => setAnswers(answers.map((a, j) => (j === i ? { ...a, ...change } : a)));
   const savedFieldCount = countSavedFields(profile);
   const savedDocCount = Object.keys(docs).length;
+  const unappliedCount = savedJobs.filter((j) => j.status !== "applied").length;
+
+  const metCount = report ? report.results.filter((r) => r.status === "met").length : 0;
+  const partialCount = report ? report.results.filter((r) => r.status === "partial").length : 0;
+  const missingCount = report ? report.results.filter((r) => r.status === "missing").length : 0;
+
+  if (authState === "checking") {
+    return (
+      <div className="auth-shell">
+        <div className="hint" style={{ fontSize: "0.95rem", fontWeight: 600 }}>Loading JobPilot…</div>
+      </div>
+    );
+  }
+
+  if (authState !== "ready" || !user) {
+    return <AuthScreen onAuthenticated={handleAuthenticated} />;
+  }
 
   return (
-    <main>
-      <h1>Job Application Assistant</h1>
+    <div className="app-shell">
+      <header className="topbar">
+        <div className="topbar-inner">
+          <div className="brand" onClick={() => setTab("apply")} role="button" tabIndex={0} onKeyDown={(e) => e.key === "Enter" && setTab("apply")}>
+            <span className="brand-mark"><IconBrand size={20} /></span>
+            <span className="brand-text">JOBPILOT</span>
+          </div>
 
-      <nav className="tabs">
-        <button className={tab === "apply" ? "" : "secondary"} onClick={() => setTab("apply")}>Match &amp; Apply</button>
-        <button className={tab === "profile" ? "" : "secondary"} onClick={() => setTab("profile")}>
-          My Profile &amp; Docs ({savedFieldCount} fields, {savedDocCount} docs)
-        </button>
-        <button className={tab === "jobs" ? "" : "secondary"} onClick={() => setTab("jobs")}>
-          Find &amp; Track Jobs ({savedJobs.filter((j) => j.status !== "applied").length} unapplied)
-        </button>
-      </nav>
+          <nav className="topnav" aria-label="Primary navigation">
+            <button type="button" className={`nav-tab ${tab === "jobs" ? "active" : ""}`} onClick={() => setTab("jobs")}>
+              <IconSearch size={15} />
+              <span>Find Jobs</span>
+              {unappliedCount > 0 && <span className="nav-count">{unappliedCount}</span>}
+            </button>
+            <button type="button" className={`nav-tab ${tab === "apply" ? "active" : ""}`} onClick={() => setTab("apply")}>
+              <IconSparkle size={15} />
+              <span>Match &amp; Apply</span>
+            </button>
+            <button type="button" className={`nav-tab ${tab === "profile" ? "active" : ""}`} onClick={() => setTab("profile")}>
+              <IconUser size={15} />
+              <span>Profile &amp; Docs</span>
+              <span className="nav-count">{savedDocCount}/7</span>
+            </button>
+            <button type="button" className={`nav-tab ${tab === "auto" ? "active" : ""}`} onClick={() => setTab("auto")}>
+              <IconBolt size={15} />
+              <span>Auto-Pilot</span>
+            </button>
+          </nav>
 
-      {tab === "profile" && (
-        <ProfileSection
-          profile={profile}
-          setProfile={setProfile}
-          docs={docs}
-          busy={busy}
-          onSave={saveProfile}
-          onUploadDoc={uploadDoc}
-          onDeleteDoc={deleteDoc}
-        />
-      )}
+          <div className="topbar-meta">
+            <button type="button" className="meta-pill" onClick={() => setTab("profile")} title="Saved local profile fields">
+              <IconFile size={14} />
+              <span>{savedFieldCount} fields</span>
+            </button>
+            <button type="button" className="meta-icon-btn" onClick={() => setTab("jobs")} title="Tracked unapplied jobs" aria-label="Tracked unapplied jobs">
+              <IconBriefcase size={15} />
+              {unappliedCount > 0 && <span className="meta-dot" />}
+            </button>
+            <button type="button" className="meta-pill" onClick={() => setTab("profile")} title={user.email}>
+              <IconUser size={14} />
+              <span>{user.name.split(/\s+/)[0]}</span>
+            </button>
+            <button type="button" className="outline sm" onClick={handleLogout}>
+              Sign out
+            </button>
+          </div>
+        </div>
+      </header>
 
       {tab === "jobs" && (
         <JobsSection
@@ -289,123 +406,320 @@ export default function App() {
         />
       )}
 
+      {tab === "auto" && (
+        <main className="page-main">
+          <AutoPilotSection
+            busy={busy}
+            onRunTask={run}
+            onUseJob={useJobInMatcher}
+            onSaveJob={saveJob}
+          />
+        </main>
+      )}
+
+      {tab === "profile" && (
+        <main className="page-main">
+          <ProfileSection
+            profile={profile}
+            setProfile={setProfile}
+            docs={docs}
+            busy={busy}
+            savedFieldCount={savedFieldCount}
+            onSave={saveProfile}
+            onUploadDoc={uploadDoc}
+            onDeleteDoc={deleteDoc}
+          />
+        </main>
+      )}
+
       {tab === "apply" && (
-        <>
-          <section>
-            <h2>1. Resume and job</h2>
-            <label className="upload">
-              <span>Upload your resume <small>(PDF, DOCX, or TXT)</small></span>
-              <input type="file" accept=".pdf,.docx,.txt,.md" disabled={!!busy} onChange={uploadResume} />
-              {resumeFile && <small className="met">Uploaded: {resumeFile} ({resume.length.toLocaleString()} characters)</small>}
-            </label>
-            <textarea rows="7" placeholder="Paste the job description" value={job}
-              onChange={(e) => {
-                const next = e.target.value;
-                setJob(next);
-                const detected = findApplyUrl(next);
-                if (detected) setUrl(detected);
-                reset();
-              }} />
-            <button onClick={analyze} disabled={!!busy || !resume.trim() || !job.trim()}>Match</button>
-          </section>
+        <main className="page-main">
+          <div className="page-header">
+            <div>
+              <div className="page-kicker"><IconSparkle size={13} /> Evidence-Backed AI Workspace</div>
+              <h1 className="page-title">Match Your Resume &amp; Apply</h1>
+              <p className="page-subtitle">Upload your resume, analyze requirements with verified quotes, draft approved answers, and review every field before submitting.</p>
+            </div>
+            <div className="actions">
+              <button type="button" className="outline sm" onClick={() => setTab("jobs")}>
+                <IconSearch size={14} /> Browse Live Jobs
+              </button>
+              <button type="button" className="secondary sm" onClick={() => setTab("profile")}>
+                <IconUser size={14} /> {savedFieldCount} Saved Fields
+              </button>
+            </div>
+          </div>
 
-          {report && (
-            <section>
-              <h2>{report.title} {report.company && `at ${report.company}`}: {report.score}% match</h2>
-              <table>
-                <thead><tr><th>Requirement</th><th>Status</th><th>Evidence from resume</th></tr></thead>
-                <tbody>
-                  {report.results.map((r, i) => (
-                    <tr key={i}>
-                      <td>{r.skill} <small>({r.type})</small></td>
-                      <td className={r.status}>{r.status}</td>
-                      <td>{r.evidence}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+          <div className="workspace-content">
+            <section className="card">
+              <div className="panel-head">
+                <div className="panel-title-wrap">
+                  <span className="step-badge">1</span>
+                  <div>
+                    <h2>Resume &amp; Job Description</h2>
+                    <div className="hint">Quotes are checked word-for-word against your resume to prevent hallucinations.</div>
+                  </div>
+                </div>
+                {resumeFile && <span className="badge green"><IconCheck size={12} /> {resumeFile}</span>}
+              </div>
+
+              <label className={`dropzone ${resumeFile ? "uploaded" : ""}`}>
+                <input type="file" accept=".pdf,.docx,.txt,.md" disabled={!!busy} onChange={uploadResume} />
+                <div className="dropzone-info">
+                  <span className="dropzone-icon">
+                    {resumeFile ? <IconCheck size={20} /> : <IconUpload size={20} />}
+                  </span>
+                  <div>
+                    <div className="dropzone-title">
+                      {resumeFile ? `Uploaded: ${resumeFile}` : "Upload your resume (PDF, DOCX, TXT, or MD)"}
+                    </div>
+                    <div className="dropzone-sub">
+                      {resumeFile
+                        ? `${resume.length.toLocaleString()} characters extracted • Saved to local vault • Click to replace`
+                        : "Stored locally on your machine — click to browse or drop a file here"}
+                    </div>
+                  </div>
+                </div>
+                <span className="badge lavender">{resumeFile ? "Replace file" : "Browse file"}</span>
+              </label>
+
+              <label>
+                <span>Job Description</span>
+                <textarea
+                  rows="7"
+                  placeholder="Paste the full job description here (apply links are detected automatically)…"
+                  value={job}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setJob(next);
+                    const detected = findApplyUrl(next);
+                    if (detected) setUrl(detected);
+                    reset();
+                  }}
+                />
+              </label>
+
+              <div className="actions">
+                <button type="button" onClick={analyze} disabled={!!busy || !resume.trim() || !job.trim()}>
+                  <IconSparkle size={15} /> Match (AI Evidence Report)
+                </button>
+                <button type="button" className="secondary" onClick={quickLocalMatch} disabled={!!busy || !job.trim()}>
+                  <IconBolt size={15} /> Quick Local Match (0 tokens)
+                </button>
+                {localMatch && (
+                  <span className="badge green">
+                    Local semantic score: {localMatch.score}% ({localMatch.modelUsed})
+                  </span>
+                )}
+              </div>
             </section>
-          )}
 
-          <section>
-            <h2>2. Answers</h2>
-            <label>Questions (one per line)
-              <textarea rows="3" value={questions} onChange={(e) => setQuestions(e.target.value)} />
-            </label>
-            <button onClick={draft} disabled={!!busy || !resume.trim() || !job.trim() || !questions.trim()}>Draft answers</button>
-            {answers.map((a, i) => (
-              <div key={i}>
-                <label>{a.question}
-                  <textarea rows="4" value={a.answer} placeholder="Not in your resume. Write this yourself."
-                    onChange={(e) => edit(i, { answer: e.target.value, approved: false })} />
+            {report && (
+              <>
+                <div className="score-hero">
+                  <div className="score-hero-left">
+                    <div className="score-ring" style={{ "--pct": report.score }}>
+                      <div className="score-ring-inner">{report.score}%</div>
+                    </div>
+                    <div>
+                      <div className="badge" style={{ background: "rgba(255,255,255,0.2)", color: "#fff", marginBottom: 6 }}>
+                        DETERMINISTIC WEIGHTED MATCH
+                      </div>
+                      <h2>{report.title || "Role Analysis"}{report.company ? ` at ${report.company}` : ""}</h2>
+                      <div className="hint">Must-have requirements are weighted 2× over nice-to-have skills.</div>
+                    </div>
+                  </div>
+                  <div className="score-stats">
+                    <div className="score-stat">
+                      <strong>{metCount}</strong>
+                      <span>Met</span>
+                    </div>
+                    <div className="score-stat">
+                      <strong>{partialCount}</strong>
+                      <span>Partial</span>
+                    </div>
+                    <div className="score-stat">
+                      <strong>{missingCount}</strong>
+                      <span>Missing</span>
+                    </div>
+                  </div>
+                </div>
+
+                <section className="card">
+                  <div className="panel-head">
+                    <h2>Requirement Evidence Matrix</h2>
+                    <span className="badge lavender">{report.results.length} requirements checked</span>
+                  </div>
+                  <div className="table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Requirement</th>
+                          <th>Priority</th>
+                          <th>Status</th>
+                          <th>Verified Resume Evidence</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {report.results.map((r, i) => (
+                          <tr key={i}>
+                            <td><strong>{r.skill}</strong></td>
+                            <td>
+                              <span className={`badge ${r.type === "must" ? "lavender" : "sky"}`}>
+                                {r.type === "must" ? "Must-have" : "Nice-to-have"}
+                              </span>
+                            </td>
+                            <td>
+                              <span className={`badge ${r.status === "met" ? "green" : r.status === "partial" ? "amber" : "rose"}`}>
+                                {r.status}
+                              </span>
+                            </td>
+                            <td>{r.evidence || <span className="hint">No matching quote found in resume</span>}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              </>
+            )}
+
+            <section className="card">
+              <div className="panel-head">
+                <div className="panel-title-wrap">
+                  <span className="step-badge">2</span>
+                  <div>
+                    <h2>Draft Application Answers</h2>
+                    <div className="hint">Strictly grounded in resume facts (≤100 words). Approve only what you want used.</div>
+                  </div>
+                </div>
+              </div>
+
+              <label>
+                <span>Application questions (one per line)</span>
+                <textarea rows="3" value={questions} onChange={(e) => setQuestions(e.target.value)} />
+              </label>
+
+              <div className="actions">
+                <button type="button" onClick={draft} disabled={!!busy || !resume.trim() || !job.trim() || !questions.trim()}>
+                  <IconSparkle size={15} /> Draft Answers
+                </button>
+              </div>
+
+              {answers.length > 0 && (
+                <div className="docs-list">
+                  {answers.map((a, i) => (
+                    <div key={i} className={`answer-card ${a.approved ? "approved" : ""}`}>
+                      <div className="panel-head">
+                        <strong style={{ fontSize: "0.88rem" }}>{a.question}</strong>
+                        <span className={`badge ${a.approved ? "green" : "amber"}`}>
+                          {a.approved ? "Approved" : "Review needed"}
+                        </span>
+                      </div>
+                      <textarea
+                        rows="3"
+                        value={a.answer}
+                        placeholder="Not found in your resume — write this answer yourself."
+                        onChange={(e) => edit(i, { answer: e.target.value, approved: false })}
+                      />
+                      <label className="check">
+                        <input type="checkbox" checked={a.approved} onChange={(e) => edit(i, { approved: e.target.checked })} />
+                        Approve this answer for form filling
+                      </label>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <section className="card">
+              <div className="panel-head">
+                <div className="panel-title-wrap">
+                  <span className="step-badge">3</span>
+                  <div>
+                    <h2>Fill Application Form</h2>
+                    <div className="hint">Review everything inside the opened browser window before submitting.</div>
+                  </div>
+                </div>
+                <button type="button" className="secondary sm" onClick={() => setTab("profile")}>
+                  Edit Profile &amp; Docs
+                </button>
+              </div>
+
+              <div className="banner">
+                <span>
+                  Using <strong>{savedFieldCount}</strong> saved profile fields &amp; <strong>{savedDocCount}</strong> saved documents from your local vault.
+                </span>
+                <span className="badge lavender">Demo ready</span>
+              </div>
+
+              <div className="grid-3">
+                <label>
+                  <span>Full name</span>
+                  <input value={profile.personal.fullName} onChange={(e) => setProfile({ ...profile, personal: { ...profile.personal, fullName: e.target.value } })} />
                 </label>
-                <label className="check">
-                  <input type="checkbox" checked={a.approved} onChange={(e) => edit(i, { approved: e.target.checked })} />
-                  Approve
+                <label>
+                  <span>Email</span>
+                  <input value={profile.personal.email} onChange={(e) => setProfile({ ...profile, personal: { ...profile.personal, email: e.target.value } })} />
+                </label>
+                <label>
+                  <span>Phone</span>
+                  <input value={profile.personal.phone} onChange={(e) => setProfile({ ...profile, personal: { ...profile.personal, phone: e.target.value } })} />
                 </label>
               </div>
-            ))}
-          </section>
 
-          <section>
-            <h2>3. Fill the form</h2>
-            <div className="banner">
-              <span>
-                Using <strong>{savedFieldCount}</strong> saved profile fields &amp; <strong>{savedDocCount}</strong> saved documents.
-              </span>
-              <button className="secondary" onClick={() => setTab("profile")}>Edit Profile &amp; Docs</button>
-            </div>
-            <div className="grid-3">
-              <label>Full name
-                <input value={profile.personal.fullName} onChange={(e) => setProfile({ ...profile, personal: { ...profile.personal, fullName: e.target.value } })} />
+              <label>
+                <span>Application form URL</span>
+                <input value={url} onChange={(e) => setUrl(e.target.value)} />
               </label>
-              <label>Email
-                <input value={profile.personal.email} onChange={(e) => setProfile({ ...profile, personal: { ...profile.personal, email: e.target.value } })} />
-              </label>
-              <label>Phone
-                <input value={profile.personal.phone} onChange={(e) => setProfile({ ...profile, personal: { ...profile.personal, phone: e.target.value } })} />
-              </label>
-            </div>
-            <label>Application form URL
-              <input value={url} onChange={(e) => setUrl(e.target.value)} />
-            </label>
-            <label className="check">
-              <input type="checkbox" checked={attachDocs} onChange={(e) => setAttachDocs(e.target.checked)} />
-              Auto-attach matching saved documents (resume, photo, signature, marksheets, Aadhaar)
-            </label>
-            <label className="check">
-              <input type="checkbox" checked={autoSubmit} onChange={(e) => setAutoSubmit(e.target.checked)} />
-              Auto-submit after filling <small>(only when no login, CAPTCHA, or unfilled required field blocks submission)</small>
-            </label>
-            <div className="actions">
-              <button className="secondary" onClick={openBrowser} disabled={!!busy || !url.trim()}>Open URL</button>
-              <button onClick={fillOpen} disabled={!!busy || !browserOpen || (savedFieldCount === 0 && !Object.keys(extraValues).length)}>
-                {autoSubmit ? "Fill open page & submit" : "Fill open page"}
-              </button>
-              <button onClick={fill} disabled={!!busy || !url.trim() || (savedFieldCount === 0 && !Object.keys(extraValues).length)}>
-                {autoSubmit ? "Fill and submit" : "Fill form"}
-              </button>
-              <button className="secondary" onClick={markCurrentApplied} disabled={!!busy || !url.trim()}>Mark job Applied</button>
-            </div>
-            <small className="hint">
-              For job portals (like Nokia or Workday): click <strong>Open URL</strong>, click <strong>Apply Now</strong> / sign in inside the browser window, then click <strong>Fill open page</strong>.
-            </small>
-            {filled && (
-              <p>
-                Filled: {filled.filled.map((f) => f.label).join(", ") || "nothing"}.{" "}
-                {filled.attached?.length > 0 && `Attached: ${filled.attached.map((a) => `${a.filename} -> ${a.label}`).join(", ")}. `}
-                {filled.skipped.length > 0 && `Left empty: ${filled.skipped.join(", ")}. `}
-                {filled.submitted ? (
-                  <strong className="met">{filled.submitMessage}</strong>
-                ) : filled.submitMessage ? (
-                  <strong className="missing">{filled.submitMessage}</strong>
-                ) : (
-                  <strong>Review the browser window and submit it yourself.</strong>
-                )}
-              </p>
-            )}
-          </section>
-        </>
+
+              <div className="grid-2">
+                <label className="check">
+                  <input type="checkbox" checked={attachDocs} onChange={(e) => setAttachDocs(e.target.checked)} />
+                  Auto-attach matching saved documents
+                </label>
+                <label className="check">
+                  <input type="checkbox" checked={autoSubmit} onChange={(e) => setAutoSubmit(e.target.checked)} />
+                  Auto-submit when safe (pauses on logins/CAPTCHAs)
+                </label>
+              </div>
+
+              <div className="actions">
+                <button type="button" className="secondary" onClick={openBrowser} disabled={!!busy || !url.trim()}>
+                  <IconExternal size={15} /> Open URL
+                </button>
+                <button type="button" onClick={fillOpen} disabled={!!busy || !browserOpen || (savedFieldCount === 0 && !Object.keys(extraValues).length)}>
+                  {autoSubmit ? "Fill Open Page & Submit" : "Fill Open Page"}
+                </button>
+                <button type="button" onClick={fill} disabled={!!busy || !url.trim() || (savedFieldCount === 0 && !Object.keys(extraValues).length)}>
+                  {autoSubmit ? "Fill & Submit" : "Fill Form"}
+                </button>
+                <button type="button" className="outline" onClick={markCurrentApplied} disabled={!!busy || !url.trim()}>
+                  <IconCheck size={15} /> Mark Applied
+                </button>
+              </div>
+
+              <small className="hint">
+                For job portals (Workday, Nokia, etc.): click <strong>Open URL</strong>, navigate to <strong>Apply Now</strong> or sign in inside the browser window, then click <strong>Fill Open Page</strong>.
+              </small>
+
+              {filled && (
+                <p className="fill-summary">
+                  <strong>Filled:</strong> {filled.filled.map((f) => f.label).join(", ") || "nothing"}.{" "}
+                  {filled.attached?.length > 0 && <><strong>Attached:</strong> {filled.attached.map((a) => `${a.filename} → ${a.label}`).join(", ")}. </>}
+                  {filled.skipped.length > 0 && <><strong>Left empty:</strong> {filled.skipped.join(", ")}. </>}
+                  {filled.submitted ? (
+                    <strong className="met">{filled.submitMessage}</strong>
+                  ) : filled.submitMessage ? (
+                    <strong className="missing">{filled.submitMessage}</strong>
+                  ) : (
+                    <strong>Review the browser window and submit it yourself.</strong>
+                  )}
+                </p>
+              )}
+            </section>
+          </div>
+        </main>
       )}
 
       <p role="status" className="status">
@@ -415,6 +729,6 @@ export default function App() {
       </p>
 
       <Chatbot tab={tab} report={report} resumeFile={resumeFile} url={url} onNavigate={setTab} />
-    </main>
+    </div>
   );
 }
