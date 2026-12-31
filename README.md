@@ -30,3 +30,6 @@ Practise on the built-in demo form first (the default URL).
 - Some job sites forbid automation. Check their terms.
 - Your resume and approved values are sent to the LLM provider.
 - A real quote does not prove the model judged it correctly, so review the matches.
+
+
+live demo - https://jobpilot-ai-95us.netlify.app/
