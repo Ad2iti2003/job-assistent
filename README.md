@@ -22,7 +22,7 @@ Practise on the built-in demo form first (the default URL).
 - Evidence quotes are checked against the resume, so invented quotes score as missing.
 - The match score is computed in code, so the same matches always give the same score.
 - The agent picks approved values by key; it cannot type its own text.
-- It has no click or submit tool. Passwords, files, checkboxes and radios are yours.
+- The agent always leaves the final submit to you. The code also has an opt-in auto-submit that runs after safety checks.
 
 ## Limitations
 - Forms behind login, in iframes, multi-page or with custom dropdowns may not fill.
